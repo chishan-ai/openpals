@@ -168,7 +168,7 @@ dsh-multiplayer/
 ├── .gitignore                        # 忽略 deepseek-harness/ 及构建产物
 ├── deepseek-harness/                 # [仅本地存在，不入库] 官方源码参照与联调宿主
 └── packages/
-    ├── protocol/                     # @dsh-multiplayer/protocol：Branded IDs、帧格式、Zod Schema、E2EE 握手原语
+    ├── protocol/                     # @dsh-multiplayer/protocol：Branded IDs、帧格式、Zod Schema；E2EE 握手原语在 /node 子路径（浏览器不导入）
     ├── host/                         # @dsh-multiplayer/host
     │   ├── compat.ts                 # 所有 DSH Host API 调用的唯一隔离适配层
     │   ├── hub/                      # 领域引擎 + node:sqlite + 常驻公共 Agent 托管

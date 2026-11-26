@@ -377,7 +377,7 @@ stateDiagram-v2
     Authenticated --> CatchingUp: sync.hello 且 lastSeq 不早于日志最早一条
     Authenticated --> SendingBaseline: sync.hello 且 lastSeq 为 0 或早于日志最早一条
     SendingBaseline --> CatchingUp: 记录快照位置 atSeq，分块发完快照，游标设为 atSeq
-    CatchingUp --> Live: 按 seq 补发 (游标, 当前最新]，追平后同步发出 catchup_done 并加入广播集合，再重发该节点所有未确认唤醒
+    CatchingUp --> Live: 按 seq 补发 (游标, 当前最新]，追平后同步发出 catchup_done 并加入广播集合，再发在线与活动态快照，最后重发该节点所有未确认唤醒
     Live --> [*]: 断开，移出广播集合
 ```
 
@@ -504,7 +504,7 @@ type BrowserUpstreamFrame =
   | { kind: 'registry.bind_local_agent'; reqId: string; roomId: RoomId; handle: Handle; displayName: string;
       roleSummary: string; workspacePath: string; agentPreset?: string; dailyTokenLimit?: number }
   | { kind: 'registry.unbind_local_agent'; reqId: string; roomId: RoomId; actorId: ActorId }
-  | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }
+  | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }   // 只允许本机人类 Actor 身份；Host 丢弃 causeSeqs，拒绝 wake.ack
 ```
 
 ### 5.5 领域事件与共享视图

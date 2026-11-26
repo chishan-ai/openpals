@@ -610,11 +610,11 @@ RoomWorkspacePage（main[key='multiplayer']）
     │   └── ThreadPane          展开的讨论串（支持标为已解决）
     └── RoomInspector           可切换：任务板 / 共享记忆 / 成员
         ├── TaskBoard           按状态分列；卡片显示负责人、依赖、写入范围警告、Git 引用
-        ├── MemoryPanel
+        ├── MemoryPanel         （P2）
         └── MemberPanel         含队长踢人操作
 
 对话框：HostRoomDialog、JoinRoomDialog、InviteDialog（签发与作废邀请）、PairingDialog（双方都显示 6 位配对码）、BindAgentDialog
-右侧标签页：RoomThreadTab（显示某 Thread，可直接回复）
+右侧标签页（P2）：RoomThreadTab（显示某 Thread，可直接回复）
 ```
 
 ### 4.3 状态与数据流
