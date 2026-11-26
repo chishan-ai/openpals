@@ -1,0 +1,228 @@
+import { DatabaseSync } from 'node:sqlite'
+
+/**
+ * Exact Hub SQLite DDL from `docs/design/L1-domain-and-protocol.md` §3.2 (v6.2).
+ */
+export const HUB_SCHEMA_SQL = `
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+PRAGMA user_version = 1;
+
+CREATE TABLE IF NOT EXISTS room_meta (
+  id                       INTEGER PRIMARY KEY CHECK (id = 1),
+  room_id                  TEXT NOT NULL,
+  name                     TEXT NOT NULL,
+  captain_node_id          TEXT NOT NULL,
+  max_agent_hops           INTEGER NOT NULL DEFAULT 6,
+  created_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS invite_tickets (
+  ticket_id                TEXT PRIMARY KEY,
+  max_uses                 INTEGER NOT NULL DEFAULT 10,
+  used_count               INTEGER NOT NULL DEFAULT 0,
+  expires_at               INTEGER NOT NULL,
+  revoked                  INTEGER NOT NULL DEFAULT 0,
+  created_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS nodes (
+  node_id                  TEXT PRIMARY KEY,
+  public_key_b64           TEXT NOT NULL UNIQUE,
+  display_name             TEXT NOT NULL,
+  role                     TEXT NOT NULL CHECK (role IN ('captain', 'member')),
+  status                   TEXT NOT NULL CHECK (status IN ('active', 'revoked')),
+  joined_at                INTEGER NOT NULL,
+  last_seen_at             INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS actors (
+  actor_id                 TEXT PRIMARY KEY,
+  node_id                  TEXT NOT NULL REFERENCES nodes(node_id),
+  kind                     TEXT NOT NULL CHECK (kind IN ('human', 'member_agent', 'resident_agent')),
+  owner_human_actor_id     TEXT REFERENCES actors(actor_id),
+  handle                   TEXT NOT NULL UNIQUE,
+  display_name             TEXT NOT NULL,
+  role_summary             TEXT NOT NULL DEFAULT '',
+  capabilities_json        TEXT NOT NULL DEFAULT '[]',
+  enabled                  INTEGER NOT NULL DEFAULT 1,
+  resident_daily_tokens    INTEGER,
+  resident_tokens_today    INTEGER NOT NULL DEFAULT 0,
+  budget_day_utc           TEXT NOT NULL DEFAULT '',
+  created_at               INTEGER NOT NULL,
+  CHECK ((kind = 'member_agent') = (owner_human_actor_id IS NOT NULL) OR kind = 'resident_agent')
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_actors_node ON actors(node_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_actors_one_human_per_node ON actors(node_id) WHERE kind = 'human';
+
+CREATE TABLE IF NOT EXISTS channels (
+  channel_id               TEXT PRIMARY KEY,
+  name                     TEXT NOT NULL UNIQUE,
+  topic                    TEXT NOT NULL DEFAULT '',
+  archived                 INTEGER NOT NULL DEFAULT 0,
+  created_by_actor_id      TEXT NOT NULL REFERENCES actors(actor_id),
+  created_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS threads (
+  thread_id                TEXT PRIMARY KEY,
+  channel_id               TEXT NOT NULL REFERENCES channels(channel_id),
+  root_message_id          TEXT,
+  title                    TEXT NOT NULL DEFAULT '',
+  status                   TEXT NOT NULL CHECK (status IN ('open', 'resolved')) DEFAULT 'open',
+  last_message_at          INTEGER NOT NULL,
+  created_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS messages (
+  message_id               TEXT PRIMARY KEY,
+  seq                      INTEGER NOT NULL UNIQUE,
+  channel_id               TEXT NOT NULL REFERENCES channels(channel_id),
+  thread_id                TEXT REFERENCES threads(thread_id),
+  sender_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
+  kind                     TEXT NOT NULL CHECK (kind IN ('chat', 'system', 'task_event', 'agent_turn_card')),
+  body_md                  TEXT NOT NULL,
+  mentions_json            TEXT NOT NULL DEFAULT '[]',
+  blocks_json              TEXT NOT NULL DEFAULT '[]',
+  hop                      INTEGER NOT NULL DEFAULT 0,
+  wake_suppressed          INTEGER NOT NULL DEFAULT 0,
+  created_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_messages_scope_seq ON messages(channel_id, thread_id, seq);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+  body_md, content = 'messages', content_rowid = 'seq', tokenize = 'trigram'
+);
+CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+  INSERT INTO messages_fts(rowid, body_md) VALUES (new.seq, new.body_md);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, body_md) VALUES ('delete', old.seq, old.body_md);
+END;
+CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF body_md ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, body_md) VALUES ('delete', old.seq, old.body_md);
+  INSERT INTO messages_fts(rowid, body_md) VALUES (new.seq, new.body_md);
+END;
+
+CREATE TABLE IF NOT EXISTS tasks (
+  task_id                  TEXT PRIMARY KEY,
+  revision                 INTEGER NOT NULL DEFAULT 1,
+  subject                  TEXT NOT NULL,
+  description              TEXT NOT NULL DEFAULT '',
+  status                   TEXT NOT NULL CHECK (status IN (
+                             'pending', 'in_progress', 'in_review', 'completed', 'cancelled', 'deleted'
+                           )) DEFAULT 'pending',
+  owner_actor_id           TEXT REFERENCES actors(actor_id),
+  reviewer_actor_id        TEXT REFERENCES actors(actor_id),
+  creator_actor_id         TEXT NOT NULL REFERENCES actors(actor_id),
+  source_thread_id         TEXT REFERENCES threads(thread_id),
+  write_scopes_json        TEXT NOT NULL DEFAULT '[]',
+  git_ref_json             TEXT NOT NULL DEFAULT '{}',
+  result_summary           TEXT NOT NULL DEFAULT '',
+  last_hop                 INTEGER NOT NULL DEFAULT 0,
+  updated_at               INTEGER NOT NULL,
+  created_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS task_deps (
+  task_id                  TEXT NOT NULL REFERENCES tasks(task_id),
+  depends_on_task_id       TEXT NOT NULL REFERENCES tasks(task_id),
+  PRIMARY KEY (task_id, depends_on_task_id),
+  CHECK (task_id != depends_on_task_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS pending_wakes (
+  wake_id                  TEXT PRIMARY KEY,
+  target_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
+  trigger_seq              INTEGER NOT NULL,
+  hop                      INTEGER NOT NULL,
+  reason                   TEXT NOT NULL CHECK (reason IN ('mention', 'task_assigned', 'handoff', 'review_requested', 'changes_requested')),
+  channel_id               TEXT NOT NULL,
+  thread_id                TEXT,
+  task_id                  TEXT,
+  sender_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
+  created_at               INTEGER NOT NULL,
+  acked_at                 INTEGER
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_pending_wakes_open ON pending_wakes(target_actor_id, trigger_seq) WHERE acked_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS memory_docs (
+  doc_slug                 TEXT PRIMARY KEY,
+  title                    TEXT NOT NULL,
+  content_md               TEXT NOT NULL,
+  revision                 INTEGER NOT NULL DEFAULT 1,
+  pinned_in_prompt         INTEGER NOT NULL DEFAULT 0,
+  updated_by_actor_id      TEXT NOT NULL REFERENCES actors(actor_id),
+  updated_at               INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS command_receipts (
+  node_id                  TEXT NOT NULL REFERENCES nodes(node_id),
+  req_id                   TEXT NOT NULL,
+  seq                      INTEGER,
+  response_json            TEXT NOT NULL,
+  created_at               INTEGER NOT NULL,
+  PRIMARY KEY (node_id, req_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS event_log (
+  seq                      INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_type               TEXT NOT NULL,
+  actor_id                 TEXT,
+  payload_json             TEXT NOT NULL,
+  created_at               INTEGER NOT NULL
+) STRICT;
+`
+
+/** Escape user query for FTS5 trigram phrase matching (L1 §3.4). */
+export function escapeTrigramPhrase(query: string): string {
+  return `"${query.replaceAll('"', '""')}"`
+}
+
+/**
+ * Run L1 §3.2 schema creation and verify Chinese trigram FTS5 + special-char escaping (P0 V4).
+ */
+export function verifyHubSchema(dbPath: string): { ok: boolean; ftsHits: number } {
+  const db = new DatabaseSync(dbPath)
+  try {
+    db.exec(HUB_SCHEMA_SQL)
+    const existing = db.prepare('SELECT id FROM room_meta WHERE id = 1').get()
+    if (!existing) {
+      const now = Date.now()
+      db.exec('BEGIN IMMEDIATE')
+      db.prepare('INSERT INTO room_meta (id, room_id, name, captain_node_id, created_at) VALUES (1, ?, ?, ?, ?)').run(
+        'room_p0', 'P0 验证房间', 'node_p0cap', now,
+      )
+      db.prepare('INSERT INTO nodes (node_id, public_key_b64, display_name, role, status, joined_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        'node_p0cap', 'cDBfa2V5', 'Alice', 'captain', 'active', now, now,
+      )
+      db.prepare('INSERT INTO actors (actor_id, node_id, kind, handle, display_name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+        'act_alice', 'node_p0cap', 'human', 'alice', 'Alice', now,
+      )
+      db.prepare('INSERT INTO channels (channel_id, name, created_by_actor_id, created_at) VALUES (?, ?, ?, ?)').run(
+        'ch_general', 'general', 'act_alice', now,
+      )
+      const seqRes = db.prepare('INSERT INTO event_log (event_type, actor_id, payload_json, created_at) VALUES (?, ?, ?, ?)').run(
+        'message.posted', 'act_alice', '{}', now,
+      )
+      const seq = Number(seqRes.lastInsertRowid)
+      db.prepare('INSERT INTO messages (message_id, seq, channel_id, sender_actor_id, kind, body_md, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        'msg_1', seq, 'ch_general', 'act_alice', 'chat', '@bob-api 请协助排查支付退款接口超时问题 task-1', now,
+      )
+      db.exec('COMMIT')
+    }
+    const cnHits = db.prepare(
+      'SELECT m.seq FROM messages_fts f JOIN messages m ON m.seq = f.rowid WHERE messages_fts MATCH ?',
+    ).all(escapeTrigramPhrase('支付退款接口'))
+    const specialHits = db.prepare(
+      'SELECT m.seq FROM messages_fts f JOIN messages m ON m.seq = f.rowid WHERE messages_fts MATCH ?',
+    ).all(escapeTrigramPhrase('@bob-api'))
+    return { ok: cnHits.length >= 1 && specialHits.length >= 1, ftsHits: cnHits.length + specialHits.length }
+  } finally {
+    db.close()
+  }
+}

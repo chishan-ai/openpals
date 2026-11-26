@@ -1,0 +1,9 @@
+- insert:
+    - id: multiplayer-host
+      name: '@dsh-multiplayer/host'
+      config:
+        hostRoom: !!js process.env.DSH_ROOM_HOST
+        joinInvite: !!js process.env.DSH_ROOM_JOIN
+        relayUrl: !!js process.env.DSH_ROOM_RELAY
+    - id: multiplayer-ui
+      name: '@dsh-multiplayer/client-ui'

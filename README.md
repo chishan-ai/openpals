@@ -2,19 +2,24 @@
 
 A multiplayer plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): several people, each with their own local `dsh` and agents, work together in shared rooms (channels, threads, a shared task board), similar to Raft.build. The captain hosts a room from their own machine with one command; teammates join with an invite.
 
-**Status:** design phase. No code yet. See [docs/](docs/README.md).
+**Status:** P0 technical verification passed (`V1`–`V9` verified against `@deepseek-ai/dsh@0.2.3-alpha.2` & Electron 44). Ready for P1 implementation. See [docs/](docs/README.md) and [08-P0-report.md](docs/reviews/08-P0-report.md).
 
 ## Repository layout
 
 ```text
 dsh-multiplayer/
-├── docs/                 Design documents, research, and review history
-├── scripts/              Developer scripts
+├── docs/                 Design documents, research, and review/verification history
+├── packages/
+│   ├── protocol/         @dsh-multiplayer/protocol (shared types, Zod frames, /node crypto)
+│   ├── host/             @dsh-multiplayer/host (DSH Host service, compat.ts, hub-worker, SQLite)
+│   ├── client-ui/        @dsh-multiplayer/client-ui (browser module-loader bundle)
+│   ├── relay/            @dsh-multiplayer/relay (stateless E2EE blind relay)
+│   └── bundle/           dsh-multiplayer (cordis.patch.yml + CLI launcher)
+├── tests/                Automated contract & integration tests (Vitest)
+├── scripts/              Setup and live Web / Electron E2E verification scripts
 ├── .dsh-commit           DeepSeek Harness commit the design is checked against
 └── deepseek-harness/     Local DSH source for reference and testing (git-ignored)
 ```
-
-Source packages (`packages/protocol`, `packages/host`, `packages/client-ui`, `packages/relay`, `packages/bundle`) will be added when implementation starts; see the [L0 design](docs/design/L0-architecture.md).
 
 ## Local DeepSeek Harness checkout
 
