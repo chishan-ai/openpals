@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L1 设计（v6.1）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.2）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
+> **v6.2 说明**：合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：一条指令一个事件一个 `seq`（跳数超限不再另发系统消息）、新增 5.5 领域事件与共享视图类型、读指令不写日志、追平后补发瞬态快照、房间能力改在 `agent/created` 安装、常驻 Agent 工具限制改用公开接口、`approve` 不产生唤醒。上层约束见 [L0 v2.7](L0-architecture.md)，接口契约见 [L2 v3](L2-interfaces.md)。
+>
 > **v6.1 说明**：在 v6（完整自包含版）基础上，已同步合入 [L2 设计评审](../reviews/06-L2-review.md) 发现的跨层协议与前端清单修正（补齐成员上行瞬态 `ClientEphemeralFrame`、`message.send` 自动建串与 `thread.set_status`、`history.page` / `search.messages` 可选游标、`/multiplayer/ws` 的 `registry.result` 与房间激活/管理帧、`MessageSource.triggerSeqs` 数组、修正 `tools/pre-execute` `{ kind: 'ask' }` 与 `dsh.client` 清单）。上层约束见 [L0 v2.6](L0-architecture.md)，接口契约见 [L2 v2](L2-interfaces.md)。
 
 ---
@@ -84,6 +86,9 @@ dshm://<authority>/<roomId>?m=<direct|tunnel|relay>&t=<ticketId>&h=<captainKeyFp
   4. 写 `command_receipts`；
   5. 提交后，向本房间处于 `Live` 状态的连接广播 `(roomId, seq, event)`，并推送新唤醒。
 - `DatabaseSync` 是同步接口，会阻塞队长 dsh 的事件循环，事务内禁止网络 I/O、验签等耗时操作。
+- 一条写指令最多产生一个领域事件（5.5），即最多占用一个 `seq`；`messages.seq` 的唯一约束依赖这一点。需要同时创建多个实体时（如回复根消息时自动建 Thread），新实体随同一个事件下发。
+- 读指令（`history.page`、`search.messages`）走只读事务，不写 `event_log` 和 `command_receipts`。
+- `messages.kind` 中的 `system`、`task_event`、`agent_turn_card` 为预留值，P1 不产生；任务动态由界面根据 `task.upserted` 事件渲染。
 - 用 `PRAGMA user_version` 单调递增管理表结构版本。
 
 ### 3.2 表结构
@@ -378,6 +383,8 @@ stateDiagram-v2
 
 `SendingBaseline` 和 `CatchingUp` 状态的连接不在广播集合里，期间产生的事件已进入 `event_log`，由补发阶段按序补齐；追平和加入广播集合在同一个同步调用里完成，中间没有 `await`，所以不会漏也不会重。客户端仍校验每条 `seq` 等于本地加 1，跳号就重连。
 
+在线状态和 Agent 活动态是瞬态，不在 `event_log` 里。连接进入 `Live` 后、重发未确认唤醒之前，Hub 先向它发一次 `presence` 和当前所有 Agent 的 `agent.activity`，让新连接立即看到当前状态。
+
 ### 5.2 帧类型
 
 ```ts
@@ -401,7 +408,7 @@ type CommandFrame = {
   causeSeqs?: number[]         // 由本机 AgentBridge 按本轮已认领唤醒填写，见 7.7；人类指令不带
   action:
     | { type: 'message.send'; channelId: ChannelId; threadId?: ThreadId; replyToMessageId?: MessageId;
-        bodyMd: string; blocks?: MessageBlock[] }  // replyToMessageId 指向尚无 Thread 的根消息时自动建串
+        bodyMd: string; blocks?: MessageBlock[] }  // replyToMessageId 指向尚无 Thread 的根消息时自动建串，新 Thread 随同一条 message.posted 事件下发
     | { type: 'thread.set_status'; threadId: ThreadId; status: 'open' | 'resolved' }
     | { type: 'channel.create'; name: string; topic?: string }
     | { type: 'task.create'; subject: string; description: string; assigneeActorId?: ActorId; reviewerActorId?: ActorId;
@@ -500,7 +507,53 @@ type BrowserUpstreamFrame =
   | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }
 ```
 
-`LocalRoomSummary.connection` 取值：`idle | hosting | connecting | waiting_pairing | connected | host_offline`。
+### 5.5 领域事件与共享视图
+
+`protocol` 包主入口导出以下类型及其 Zod 校验。各 `*View` 与第三节的表一一对应（列名转为驼峰，`*_json` 列解析为对象）。
+
+```ts
+type CommandAction = CommandFrame['action']
+
+/** 持久领域事件：每个事件携带变更后的完整行快照，镜像库直接覆盖写入，不重放业务规则 */
+type DomainEvent =
+  | { type: 'room.updated'; room: RoomMetaView }
+  | { type: 'node.upserted'; node: NodeView }                        // 入房、改名、吊销
+  | { type: 'actor.upserted'; actor: ActorView }                     // 注册或修改 Agent、启用或停用
+  | { type: 'channel.upserted'; channel: ChannelView }
+  | { type: 'thread.upserted'; thread: ThreadView }                  // 结案、重开
+  | { type: 'message.posted'; message: MessageView; thread?: ThreadView }   // 自动建串时附带新 Thread
+  | { type: 'task.upserted'; task: TaskView; deps: TaskDepView[] }   // 创建与所有迁移，含软删除
+  | { type: 'memory.upserted'; doc: MemoryDocView }
+
+/** 一条待投递的唤醒，对应 pending_wakes 一行 */
+interface WakeView {
+  wakeId: string
+  targetActorId: ActorId
+  reason: 'mention' | 'task_assigned' | 'handoff' | 'review_requested' | 'changes_requested'
+  triggerSeq: number
+  hop: number
+  channelId: ChannelId
+  threadId?: ThreadId
+  taskId?: TaskId
+  senderActorId: ActorId
+}
+
+/** 本机注册表中一个房间的摘要，供房间切换栏和角标使用 */
+interface LocalRoomSummary {
+  roomId: RoomId
+  roomName: string
+  role: 'captain' | 'member'
+  mode: 'direct' | 'tunnel' | 'relay'
+  connection: 'idle' | 'hosting' | 'connecting' | 'waiting_pairing' | 'connected' | 'host_offline'
+  unreadCount: number
+  mentionCount: number
+  /** 仅队长：待核对的加入请求，sas 由 hub-worker 从握手记录算出 */
+  pendingPairings: { nodeId: NodeId; displayName: string; sas: string; expiresAt: number }[]
+  /** 仅成员 waiting_pairing 时：本机算出的配对码，供界面展示给成员与队长核对 */
+  localSas?: string
+  lastError?: string
+}
+```
 
 ---
 
@@ -513,7 +566,7 @@ type BrowserUpstreamFrame =
 | `handoff` | in_progress | in_progress | 当前 owner（含 Agent） | 必须填交接说明；唤醒新 owner |
 | `release` | in_progress | pending | 当前 owner、任意人类 | 清空 owner |
 | `submit_review` | in_progress | in_review | 当前 owner | 可指定 reviewer；reviewer 是 Agent 时唤醒 |
-| `approve` | in_review | completed | reviewer、任意人类 | 记录结果；通知因此解除阻塞的下游任务 |
+| `approve` | in_review | completed | reviewer、任意人类 | 记录结果；因此解除阻塞的下游任务在任务板显示为可认领，不产生唤醒 |
 | `request_changes` | in_review | in_progress | reviewer、任意人类 | owner 是 Agent 时唤醒 |
 | `complete` | in_progress | completed | 当前 owner | 只在未指定 reviewer 时允许 |
 | `edit` / `set_dependencies` | 非 completed / deleted | 不变 | 创建者、当前 owner、任意人类 | 依赖必须无环 |
@@ -533,9 +586,10 @@ type BrowserUpstreamFrame =
 每个 `(roomId, actorId)` 一个专用 Session，创建步骤（与 DSH `webhook` 插件一致）：
 
 1. `ws = await ctx.workspaceRegistry.create(workspacePath)`；
-2. `ctx.agents.create({ sessionId, meta: { cwd: ws.path, agentPreset }, setup })`，`setup` 中调用 `ctx.agentPresets.mount(agentCtx, agentPreset)` 复用本机已有角色预设，并注册房间提示词和工具（7.2、7.5）；
-3. `await ws.attachSession(sessionId)`，命名为 `[Room] @<handle>`，让它出现在控制台左侧会话列表；
-4. 如果部署开启了 Team 默认启用（`defaultEnabled`），对该 Session 调用 `ctx.agentTeams.setEnabled(agent, false)`，避免出现两套任务板。
+2. `ctx.agents.create({ sessionId, meta: { cwd: ws.path, agentPreset }, setup })`，`setup` 中只调用 `ctx.agentPresets.mount(agentCtx, agentPreset)` 复用本机已有角色预设；
+3. `await ws.attachSession(sessionId)`，命名为 `[Room] @<handle>`，让它出现在控制台左侧会话列表。
+
+**房间能力在 `agent/created` 中安装**：房间提示词与工具（7.2、7.5）、工具拦截（7.8）、关闭本机 Team（部署开启 `defaultEnabled` 时调用 `ctx.agentTeams.setEnabled(agent, false)`，避免出现两套任务板）都在全局 `agent/created` 监听里按 `agent.id` 匹配绑定后装到 `agent.ctx`，而不是放在 `setup` 里。原因：用户在左侧点开房间会话时，DSH 的 `session-controller` 会用它自己的 `setup` 恢复会话，我们的 `setup` 不会执行；`agent/created` 对任何来源的新建和恢复都触发。
 
 **同一仓库被多处绑定**：同一个 `workspacePath` 已被其他活跃绑定使用时（同一人的多个 Agent，或同一 Agent 进了多个房间），它们会共用一份工作区，互相覆盖改动。绑定时给出警告，建议用 DSH 实验性 `worktree` 包为每个 Agent 建独立工作区。
 
@@ -658,7 +712,7 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 - 人类发出的消息和任务操作：`hop = 0`。
 - AgentBridge 记录每个专用 Session 本轮已投递的所有唤醒的 `triggerSeq`；该 Agent 在本轮调用房间工具时，宿主自动填入 `causeSeqs`。
 - Hub 计算 `hop = max(causeSeqs 对应记录的 hop) + 1`；没有 `causeSeqs`（例如主人在专用 Session 里亲自输入后 Agent 发言）视为 `hop = 0`。
-- 记录的 `hop` 超过 `max_agent_hops`（默认 6）时：照常保存，但不产生唤醒，标记 `wake_suppressed`，并在 Thread 里贴提示“Agent 连续自动协作已达上限，任意成员回复即可继续”。
+- 记录的 `hop` 超过 `max_agent_hops`（默认 6）时：照常保存，但不产生唤醒，标记 `wake_suppressed = 1`。不另发系统消息（会违反一条指令一个 `seq`）；界面根据该标志在消息下方显示“Agent 连续自动协作已达上限，任意成员回复即可继续”，发送方 Agent 从 `room_send_message` 的结果中得知。
 - 跳数用于防止意外循环，不是安全边界：恶意成员节点可以伪造 `causeSeqs`，但它本来就能控制自己名下的 Agent。
 
 ### 7.8 权限
@@ -677,7 +731,7 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 1. 绑定时锁定沙箱和审批策略；每次房间工具执行前再检查一次，防止用户在界面上改了权限预设。代价：主人在该 Session 里亲自输入时也受同样限制。
 2. 在 `agentCtx` 监听 `tools/pre-execute`：只读工具和房间工具放行；工作区内 `edit` / `write` 路径在当前任务写入范围内则放行；超出范围、`bash`、工作区外路径一律返回 `PreToolDecision` `{ kind: 'ask', reason, displayReason }` 交由 DSH 原生 `serviceAsk` 请主人在本机审批（不重复手动调用 `ctx.approval.request()`），等待期间向房间广播 `waiting_local_approval`，进入 `tools/execute` 时切为 `running_tool`，`tools/result` 收尾回 `thinking`。
 
-**常驻公共 Agent 的工具限制**：在 `setup(agentCtx)` 中先用 `ctx.tools.view(undefined)` 读出当前实际存在的全局工具，与 `['web_search', 'web_fetch']` 求交集。交集非空时 `agentCtx.tools.restrict({ allow: 交集 })`；为空时 `restrict({ deny: 除 run_code 外的全部全局工具 })`。不能直接写不存在的工具名，否则 `tools.restrict()` 会抛异常；作用域内自己注册的房间工具不受限制影响。
+**常驻公共 Agent 的工具限制**：在 `agent/created` 安装房间能力时，先用公开的 `ctx.tools.definitions(undefined)` 读出当前全局工具名，与 `['web_search', 'web_fetch']` 求交集，然后 `agent.ctx.tools.restrict({ allow: 交集 })`；交集为空时 `restrict({ allow: [] })`。白名单对之后才注册的全局工具（如稍后连上的 MCP 工具）同样生效。不能直接写不存在的工具名，否则 `tools.restrict()` 会抛异常；作用域内自己注册的房间工具不受限制影响。
 
 ---
 

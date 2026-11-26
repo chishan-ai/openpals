@@ -4,9 +4,9 @@
 
 | Document | Version | Content |
 | :--- | :--- | :--- |
-| [L0 architecture](design/L0-architecture.md) | v2.6 | Topology, five layers, entry points, connectivity and encryption, agent rules, package layout, MVP phases |
-| [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.1 | Identifiers, storage schema, handshake and relay protocol, sync, task states, agent identity and wakeup |
-| [L2 interfaces](design/L2-interfaces.md) | v2 | Module signatures, room tool schemas, console UI components, P0 plan |
+| [L0 architecture](design/L0-architecture.md) | v2.7 | Topology, five layers, entry points, connectivity and encryption, agent rules, package layout, MVP phases |
+| [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.2 | Identifiers, storage schema, handshake and relay protocol, sync, domain events, task states, agent identity and wakeup |
+| [L2 interfaces](design/L2-interfaces.md) | v3 | Module signatures, room tool schemas, console UI components, P0 plan |
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 
@@ -31,6 +31,7 @@ Each review describes the version it reviewed; its fixes are already merged into
 | [04 DSH native alignment](reviews/04-dsh-native-alignment.md) | L1 v4 agent identity, discovery, and collaboration |
 | [05 L0/L1 fourth review](reviews/05-L0-L1-fourth-review.md) | L0 v2.4, L1 v4/v5 |
 | [06 L2 review](reviews/06-L2-review.md) | L2 v1, plus L0/L1/L2 cross-layer consistency |
+| [07 L2 second review](reviews/07-L2-second-review.md) | L2 v2, L1 v6.1, L0 v2.6; re-check of review 06 |
 
 ## DeepSeek Harness baseline
 
