@@ -14,7 +14,7 @@ dsh-multiplayer/
 └── deepseek-harness/     Local DSH source for reference and testing (git-ignored)
 ```
 
-Source packages (`packages/protocol`, `packages/host`, `packages/client-ui`, `packages/relay`, `packages/cli`, `packages/bundle`) will be added when implementation starts; see the L0 design.
+Source packages (`packages/protocol`, `packages/host`, `packages/client-ui`, `packages/relay`, `packages/bundle`) will be added when implementation starts; see the [L0 design](docs/design/L0-architecture.md).
 
 ## Local DeepSeek Harness checkout
 

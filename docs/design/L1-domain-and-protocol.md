@@ -1,7 +1,7 @@
-# `dsh-multiplayer` L1 设计（v6）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.1）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
-> **v6 说明**：这是一份完整的自包含文档。v4 重写时删掉的 v3 内容已全部恢复，并与多房间、每人多 Agent、对齐 DSH 原生机制的内容合并，同时修正了 [第四轮复核](../reviews/05-L0-L1-fourth-review.md) 发现的问题。上层约束见 [L0 v2.5](L0-architecture.md)。文中的 DSH 接口均已在源码或本机 Node v26.0.0 上核实。
+> **v6.1 说明**：在 v6（完整自包含版）基础上，已同步合入 [L2 设计评审](../reviews/06-L2-review.md) 发现的跨层协议与前端清单修正（补齐成员上行瞬态 `ClientEphemeralFrame`、`message.send` 自动建串与 `thread.set_status`、`history.page` / `search.messages` 可选游标、`/multiplayer/ws` 的 `registry.result` 与房间激活/管理帧、`MessageSource.triggerSeqs` 数组、修正 `tools/pre-execute` `{ kind: 'ask' }` 与 `dsh.client` 清单）。上层约束见 [L0 v2.6](L0-architecture.md)，接口契约见 [L2 v2](L2-interfaces.md)。
 
 ---
 
@@ -398,9 +398,11 @@ type CommandFrame = {
   kind: 'cmd'
   reqId: string                // 断线重试去重
   actorId: ActorId             // 以哪个 Actor 身份执行，Hub 校验归属（5.3）
-  causeSeqs?: number[]         // 由本机 AgentBridge 填写，见 7.7；人类指令不带
+  causeSeqs?: number[]         // 由本机 AgentBridge 按本轮已认领唤醒填写，见 7.7；人类指令不带
   action:
-    | { type: 'message.send'; channelId: ChannelId; threadId?: ThreadId; bodyMd: string; blocks?: MessageBlock[] }
+    | { type: 'message.send'; channelId: ChannelId; threadId?: ThreadId; replyToMessageId?: MessageId;
+        bodyMd: string; blocks?: MessageBlock[] }  // replyToMessageId 指向尚无 Thread 的根消息时自动建串
+    | { type: 'thread.set_status'; threadId: ThreadId; status: 'open' | 'resolved' }
     | { type: 'channel.create'; name: string; topic?: string }
     | { type: 'task.create'; subject: string; description: string; assigneeActorId?: ActorId; reviewerActorId?: ActorId;
         blockedBy?: TaskId[]; writeScopes?: string[]; sourceThreadId?: ThreadId }
@@ -409,8 +411,21 @@ type CommandFrame = {
     | { type: 'actor.upsert_agent'; actorId?: ActorId; handle: Handle; displayName: string; roleSummary: string; capabilities?: string[] }
     | { type: 'actor.set_enabled'; targetActorId: ActorId; enabled: boolean }
     | { type: 'wake.ack'; wakeIds: string[] }
-    | { type: 'history.page'; channelId: ChannelId; threadId?: ThreadId; beforeSeq: number; limit: number }
-    | { type: 'search.messages'; query: string; channelId?: ChannelId; limit: number }
+    | { type: 'history.page'; channelId: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }
+    | { type: 'search.messages'; query: string; channelId?: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }
+}
+
+/** 成员节点 → Hub 的瞬态上报帧：Hub 校验 Actor 归属后只更新内存状态并向 Live 连接广播，不占 seq、不落盘 */
+type ClientEphemeralFrame = {
+  kind: 'ephemeral'
+  state: {
+    type: 'agent.activity'
+    actorId: ActorId
+    phase: 'idle' | 'thinking' | 'running_tool' | 'waiting_local_approval' | 'budget_paused'
+    detail?: string
+    threadId?: ThreadId
+    taskId?: TaskId
+  }
 }
 
 /** 迁移动作及其参数，规则见第六节 */
@@ -429,7 +444,7 @@ type TaskTransition =
   | { action: 'delete' }
 
 type CommandResultFrame =
-  | { kind: 'ack'; reqId: string; seq?: number; data?: unknown }  // message.send 的 data 含 { offlineMentions: Handle[] }
+  | { kind: 'ack'; reqId: string; seq?: number; data?: unknown }  // message.send 的 data 含 { messageId, threadId?, offlineMentions: Handle[], wakeSuppressed: boolean }
   | { kind: 'err'; reqId: string; message: string; latest?: unknown;
       code: 'CAS_CONFLICT' | 'FORBIDDEN' | 'NOT_FOUND' | 'CYCLE_DETECTED' | 'INVALID_TRANSITION'
           | 'HANDLE_TAKEN' | 'RATE_LIMITED' | 'VALIDATION_FAILED' }
@@ -463,17 +478,25 @@ type PushFrame =
 type BrowserDownstreamFrame =
   | { kind: 'registry.snapshot'; rooms: LocalRoomSummary[]; bindings: LocalAgentBinding[] }
   | { kind: 'registry.updated'; room: LocalRoomSummary }   // 连接状态、未读数、@ 角标、待配对请求
+  | { kind: 'bindings.updated'; bindings: LocalAgentBinding[] }
+  | { kind: 'registry.result'; reqId: string; ok: true; data?: unknown }
+  | { kind: 'registry.result'; reqId: string; ok: false; error: string }
   | { kind: 'room.sync'; roomId: RoomId; payload: SyncFrame }
   | { kind: 'room.push'; roomId: RoomId; payload: PushFrame }
   | { kind: 'room.cmd_result'; roomId: RoomId; result: CommandResultFrame }
 
 type BrowserUpstreamFrame =
+  | { kind: 'room.set_active'; roomId: RoomId | null }     // 切换当前打开的房间，仅该房间接收完整 room.sync / room.push
   | { kind: 'registry.host_open'; reqId: string; name: string; mode: 'direct' | 'tunnel' | 'relay'; relayUrl?: string } // 同名已存在则重开
-  | { kind: 'registry.member_join'; reqId: string; inviteUri: string; displayName: string }
+  | { kind: 'registry.member_join'; reqId: string; inviteUri: string; displayName?: string }
   | { kind: 'registry.room_leave_or_stop'; reqId: string; roomId: RoomId }
+  | { kind: 'registry.invite_create'; reqId: string; roomId: RoomId; maxUses?: number; ttlHours?: number }
+  | { kind: 'registry.invite_revoke'; reqId: string; roomId: RoomId; rotatePsk?: boolean }
   | { kind: 'registry.pairing_decide'; reqId: string; roomId: RoomId; nodeId: NodeId; approve: boolean }
+  | { kind: 'registry.node_kick'; reqId: string; roomId: RoomId; nodeId: NodeId }
   | { kind: 'registry.bind_local_agent'; reqId: string; roomId: RoomId; handle: Handle; displayName: string;
       roleSummary: string; workspacePath: string; agentPreset?: string; dailyTokenLimit?: number }
+  | { kind: 'registry.unbind_local_agent'; reqId: string; roomId: RoomId; actorId: ActorId }
   | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }
 ```
 
@@ -565,16 +588,16 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly senderHandle: Handle
       readonly senderKind: 'human' | 'member_agent' | 'resident_agent'
       readonly senderOwnerHandle?: Handle
-      readonly triggerSeq: number
-      readonly wakeId: string
+      readonly triggerSeqs: readonly number[]  // 2 秒窗口合并的一条或多条触发序号
+      readonly wakeIds: readonly string[]
     }
     'room-notice': {                      // 任务指派等系统通知，对应 DSH 的 subagent-settled
       readonly kind: 'room-notice'
       readonly form: 'notice'
       readonly summary: string            // 用 boundContextSummary() 截断
       readonly roomId: RoomId
-      readonly triggerSeq: number
-      readonly wakeId: string
+      readonly triggerSeqs: readonly number[]
+      readonly wakeIds: readonly string[]
     }
   }
 }
@@ -652,7 +675,7 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 **成员私有 Agent 两道保险**：
 
 1. 绑定时锁定沙箱和审批策略；每次房间工具执行前再检查一次，防止用户在界面上改了权限预设。代价：主人在该 Session 里亲自输入时也受同样限制。
-2. 在 `agentCtx` 监听 `tools/pre-execute`：只读工具和房间工具放行；工作区内 `edit` / `write` 路径在当前任务写入范围内则放行；超出范围、`bash`、工作区外路径一律调用 `ctx.approval.request()` 请主人在本机审批，等待期间向房间广播 `waiting_local_approval`。
+2. 在 `agentCtx` 监听 `tools/pre-execute`：只读工具和房间工具放行；工作区内 `edit` / `write` 路径在当前任务写入范围内则放行；超出范围、`bash`、工作区外路径一律返回 `PreToolDecision` `{ kind: 'ask', reason, displayReason }` 交由 DSH 原生 `serviceAsk` 请主人在本机审批（不重复手动调用 `ctx.approval.request()`），等待期间向房间广播 `waiting_local_approval`，进入 `tools/execute` 时切为 `running_tool`，`tools/result` 收尾回 `thinking`。
 
 **常驻公共 Agent 的工具限制**：在 `setup(agentCtx)` 中先用 `ctx.tools.view(undefined)` 读出当前实际存在的全局工具，与 `['web_search', 'web_fetch']` 求交集。交集非空时 `agentCtx.tools.restrict({ allow: 交集 })`；为空时 `restrict({ deny: 除 run_code 外的全部全局工具 })`。不能直接写不存在的工具名，否则 `tools.restrict()` 会抛异常；作用域内自己注册的房间工具不受限制影响。
 
@@ -660,10 +683,10 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 
 ## 八、前端加载契约（独立仓库构建）
 
-依据 [platform.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/web/src/platform.ts#L8-L15) 与 [tsdown.client.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/tsdown.client.ts#L1148)：
+依据 [platform.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/web/src/platform.ts#L8-L15)、[tsdown.client.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/tsdown.client.ts#L1148) 与 [packages/client/AGENTS.md](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/AGENTS.md#L81-L86)：
 
-1. **外部化宿主共享模块**：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-dockkit`。
-2. **依赖的宿主插件**（写入 `dsh.client.inject` 与 `dsh.client.external`）：`@deepseek-ai/dsh-client-locale`、`@deepseek-ai/dsh-client-ui-layout`、`@deepseek-ai/dsh-client-ui-sidebar`、`@deepseek-ai/dsh-client-ui-sidebar-right`。
+1. **外部化宿主共享模块基座（`PLATFORM_MODULES`）**：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-dockkit`。`@dsh-multiplayer/protocol` 在构建期直接内联进 `lib/client.js`。
+2. **`package.json` 声明规范**：必须提供 `./client` 导出（`exports["./client"] = "./lib/client.js"`），设置 `"dsh": { "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-primitives"] } }`。不声明 `dsh.client.external`（DSH 规定功能插件只用 `import type` 引用其他客户端插件，运行期通过 Cordis 服务与 `ctx.slots.inject` 交互）。
 3. **产物格式**：
 
    ```js

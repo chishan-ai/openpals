@@ -1,7 +1,7 @@
-# `dsh-multiplayer` 顶层架构设计（L0 v2.5）
+# `dsh-multiplayer` 顶层架构设计（L0 v2.6）
 
 > [!NOTE]
-> **v2.5 说明**：在 v2（盲中继进入 MVP、修正启动参数/浏览器通道/前端构建三个阻断项）基础上，已纳入多房间、每人多 Agent、对齐 DSH 原生 Agent 机制，以及 [第四轮复核](../reviews/05-L0-L1-fourth-review.md) 的修正。细节以 [L1 v6](L1-domain-and-protocol.md) 为准。
+> **v2.6 说明**：在 v2.5 基础上，已同步合入 [L2 设计评审](../reviews/06-L2-review.md) 的修正（合并入口包与 CLI 启动器为单一 `dsh-multiplayer` 包、对齐 `tools/pre-execute` `{ kind: 'ask' }` 原生审批机制）。领域与协议细节见 [L1 v6.1](L1-domain-and-protocol.md)，模块接口与 P0 验证见 [L2 v2](L2-interfaces.md)。
 
 ---
 
@@ -82,7 +82,7 @@ flowchart TB
 | :--- | :--- | :--- |
 | **L5 控制台界面** | 左侧栏“团队房间”入口与未读角标；全屏工作台（频道、Thread、任务板、花名册、记忆）；编码会话右侧伴随标签页 | `sidebar.panellist` / `sidebar.panellist.trailing` / `main` Slot（[ui-sidebar](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/ui-sidebar/README.md#L40-L46)、[ui-layout](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/ui-layout/README.md#L36)）；`ctx.sidebarRightTabs`（[ui-sidebar-right](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/ui-sidebar-right/README.md#L80-L90)）；包声明 `dsh.client` |
 | **L4 入口与 Agent 桥接** | 启动入口；成员 Agent 绑定与唤醒；常驻公共 Agent 托管；房间协同工具 | 环境变量入口；复用 `ctx.agentPresets` 装配角色；`ctx.systemPrompt.section/context` 静态分离保 KV Cache；**空闲 `followup` + 运行中 `steer` 双态投递（直接复用内置 `wait_agent` 原语）**；消息区分 `form: 'relay' \| 'notice'`；`agent.ctx` 注册与 `team_task_*` 同构的 `room_*` 工具并关闭同 Session 单机 `agentTeams` 防冲突 |
-| **L3 本机主权与安全** | 房间专用 Session 降权；常驻 Agent 受限工具集；因果跳数与预算；管理端口隔离 | 专用 Session 锁定沙箱 `workspace-write` 与审批 `ask`；`tools/pre-execute` 拦截范围外写入与 `bash`，走 `ctx.approval.request()`；常驻 Agent 用 `tools.restrict()`（先与现有工具求交集） |
+| **L3 本机主权与安全** | 房间专用 Session 降权；常驻 Agent 受限工具集；因果跳数与预算；管理端口隔离 | 专用 Session 锁定沙箱 `workspace-write` 与审批 `ask`；`tools/pre-execute` 拦截范围外写入与 `bash`，返回 `{ kind: 'ask' }` 走 DSH 原生 `serviceAsk` 审批流；常驻 Agent 用 `tools.restrict()`（先与现有工具求交集） |
 | **L2 传输与同步** | 三种连通方式统一为加密帧流；邀请与配对；心跳；按序号断线追赶 | 本机浏览器通道用 `ctx.webServer.register()` / `registerUpgrade()`（强制校验 `peer.principal.kind === 'owner'`，[web-server](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/docs/subsystems/web-server.md#L274-L288)）；跨机用 `ws` + `node:crypto` |
 | **L1 Hub 与存储** | 花名册（人 / 私有 Agent / 常驻 Agent）、频道与 Thread、带乐观锁的任务依赖图、版本化共享记忆 | `node:sqlite`（WAL + 单调 `SCHEMA_VERSION`，与 DSH 存储规则一致）；任务模型参考官方 [Agent Teams](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/docs/subsystems/agent-team.md#L54-L74) 的 `revision` 与 `blockedBy` |
 
@@ -179,8 +179,7 @@ dsh-multiplayer/
     │   └── entry/                    # 环境变量入口、/room 命令、/multiplayer/* 多房间多路复用路由
     ├── client-ui/                    # @dsh-multiplayer/client-ui（独立 tsdown 产出 client.js）：工作台 + 右侧伴随栏
     ├── relay/                        # @dsh-multiplayer/relay：无状态 E2EE 密文盲中继服务
-    ├── cli/                          # dsh-multiplayer 薄启动器：npx dsh-multiplayer host / join
-    └── bundle/                       # dsh-multiplayer 主安装入口包：cordis.patch.yml + engines.dsh
+    └── bundle/                       # dsh-multiplayer 主安装入口 + CLI 薄启动器（dsh.bundle + bin/cli.js）
 ```
 
 ---
@@ -193,4 +192,4 @@ dsh-multiplayer/
 | **P1 核心闭环** | Hub（worker 隔离）+ SQLite；直连 + **E2EE 盲中继**；统一加密层；频道 / Thread / 任务板；每人多个私有 Agent 的绑定与唤醒；房间专用 Session 降权；配对码入房；多房间注册表与房间切换栏 | 两台不同网络的电脑经中继进入同一房间；A 带 A1/A2、B 带 B1/B2；A @B1，B1 认领任务、本机审批后完成，并自己 @A2 交接；同时 A 还在另一个房间里正常收发 |
 | **P2 体验增强** | 常驻公共 Agent；`--tunnel`；右侧伴随标签页；共享记忆；循环与预算控制完善 | 常驻 Agent 自动整理讨论、更新任务板 |
 
-存储表结构、握手与中继协议、同步状态机、Agent 身份与唤醒细节见 [L1 v6](L1-domain-and-protocol.md)；模块接口、工具参数与控制台组件树在 L2 展开。
+存储表结构、握手与中继协议、同步状态机、Agent 身份与唤醒细节见 [L1 v6.1](L1-domain-and-protocol.md)；模块接口、工具参数与控制台组件树见 [L2 v2](L2-interfaces.md)。
