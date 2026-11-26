@@ -6,9 +6,9 @@
 | :--- | :--- | :--- |
 | [L0 architecture](design/L0-architecture.md) | v2.5 | Topology, five layers, entry points, connectivity and encryption, agent rules, package layout, MVP phases |
 | [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6 | Identifiers, storage schema, handshake and relay protocol, sync, task states, agent identity and wakeup |
-| L2 interfaces | not started | Module signatures, room tool schemas, console UI components, P0 plan |
+| [L2 interfaces](design/L2-interfaces.md) | v1 | Module signatures, room tool schemas, console UI components, P0 plan |
 
-Read L0 first, then L1. When the two disagree, L1 is more detailed and wins; fix L0 in the same change.
+Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 
 ## Research
 
