@@ -192,4 +192,4 @@ dsh-multiplayer/
 | **P1 核心闭环** | Hub（worker 隔离）+ SQLite；直连 + **E2EE 盲中继**；统一加密层；频道 / Thread / 任务板；每人多个私有 Agent 的绑定与唤醒；房间专用 Session 降权；配对码入房；多房间注册表与房间切换栏 | 两台不同网络的电脑经中继进入同一房间；A 带 A1/A2、B 带 B1/B2；A @B1，B1 认领任务、本机审批后完成，并自己 @A2 交接；同时 A 还在另一个房间里正常收发 |
 | **P2 体验增强** | 常驻公共 Agent；`--tunnel`；右侧伴随标签页；共享记忆；循环与预算控制完善 | 常驻 Agent 自动整理讨论、更新任务板 |
 
-存储表结构、握手与中继协议、同步状态机、Agent 身份与唤醒细节见 [L1 v6.2](L1-domain-and-protocol.md)；模块接口、工具参数与控制台组件树见 [L2 v3.1](L2-interfaces.md)；分步里程碑、P0 桩退场与准出测试见 [开发实施计划 v1](development-plan.md)。
+存储表结构、握手与中继协议、同步状态机、Agent 身份与唤醒细节见 [L1 v6.2](L1-domain-and-protocol.md)；模块接口、工具参数与控制台组件树见 [L2 v3.2](L2-interfaces.md)；分步里程碑、P0 桩退场与准出测试见 [开发实施计划 v1.1](development-plan.md)。
