@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L1 设计（v6.3）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.4）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
+> **v6.4 说明**：合入 M2 代码评审修正（3.1、5.3、7.6）：业务校验失败的写指令同样写入 `command_receipts`，重放同一 `reqId` 返回原错误而不重新执行；单个领域事件序列化后不得超过 112 KiB（`MAX_EVENT_PAYLOAD_BYTES`），超限返回 `VALIDATION_FAILED`，保证单条事件既能放进 128 KiB 快照块也远低于 256 KiB 中继上限；常驻公共 Agent 不具备队长权限，不能执行 `actor.*` 与 `wake.ack`；`actor.upsert_agent` 只允许人类 Actor 调用；常驻 Agent 的唤醒不随节点重发，由 Hub 内部投递。
+>
 > **v6.3 说明**：合入开发计划二轮自审修正：`/multiplayer/ws` 补齐 `registry.ensure_agent_session`（在前端跳转前惰性落盘预留 Session）与 `room.mark_read`（推进 `rooms_registry.json` 中的 `lastReadSeq` 清零未读与 `@` 角标）；明确快照每频道默认最近 50 条且单块 `sync.baseline_chunk <= 128 KiB` 分片规则（避免超出盲中继 256 KiB 上限）；定稿 §5.3 默认令牌桶限速参数；`dsh.client.inject` 补齐 `@deepseek-ai/dsh-client-ui-workspace`。上层约束见 [L0 v2.7](L0-architecture.md)，接口契约见 [L2 v3.3](L2-interfaces.md)。
 >
 > **v6.2 说明**：合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：一条指令一个事件一个 `seq`（跳数超限不再另发系统消息）、新增 5.5 领域事件与共享视图类型、读指令不写日志、追平后补发瞬态快照、房间能力改在 `agent/created` 安装、常驻 Agent 工具限制改用公开接口、`approve` 不产生唤醒。
@@ -90,6 +92,8 @@ dshm://<authority>/<roomId>?m=<direct|tunnel|relay>&t=<ticketId>&h=<captainKeyFp
 - `DatabaseSync` 是同步接口，会阻塞队长 dsh 的事件循环，事务内禁止网络 I/O、验签等耗时操作。
 - 一条写指令最多产生一个领域事件（5.5），即最多占用一个 `seq`；`messages.seq` 的唯一约束依赖这一点。需要同时创建多个实体时（如回复根消息时自动建 Thread），新实体随同一个事件下发。
 - 读指令（`history.page`、`search.messages`）走只读事务，不写 `event_log` 和 `command_receipts`。
+- 业务校验失败（`CAS_CONFLICT`、`FORBIDDEN`、`NOT_FOUND` 等）时回滚业务写入，但仍把错误结果写入 `command_receipts`（`seq` 为空），重放同一 `reqId` 返回原错误，保证“至多执行一次”。限速拒绝（`RATE_LIMITED`）与帧格式错误不写回执，客户端可用同一 `reqId` 重试。
+- 单个领域事件的 JSON 序列化不得超过 112 KiB（`MAX_EVENT_PAYLOAD_BYTES`），超限整条指令返回 `VALIDATION_FAILED`。字段长度上限按字符计，多字节字符与 JSON 转义可能让字节数放大数倍，这条字节上限兜底。
 - `messages.kind` 中的 `system`、`task_event`、`agent_turn_card` 为预留值，P1 不产生；任务动态由界面根据 `task.upserted` 事件渲染。
 - 用 `PRAGMA user_version` 单调递增管理表结构版本。
 
@@ -474,7 +478,8 @@ type PushFrame =
 | :--- | :--- |
 | Actor 归属 | `actor.node_id` 必须等于本连接认证的节点，且 Actor 已启用；否则 `FORBIDDEN` |
 | 注册 Agent | 节点只能在自己名下注册或修改 Agent；`handle` 冲突返回 `HANDLE_TAKEN` |
-| 常驻公共 Agent | 只能由 Hub 主线程内部直接调用领域方法，任何网络指令以它的身份执行都返回 `FORBIDDEN` |
+| 常驻公共 Agent | 只能由 Hub 主线程内部直接调用领域方法，任何网络指令以它的身份执行都返回 `FORBIDDEN`；它按普通成员授权（不具备队长的删除权限），且不能执行 `actor.upsert_agent`、`actor.set_enabled`、`wake.ack` |
+| 注册者身份 | `actor.upsert_agent` 只允许人类 Actor 调用（Agent 不能再注册 Agent） |
 | 节点状态 | 已吊销节点的连接立即断开，未完成指令丢弃 |
 | 限速 | 按节点和 Actor 分别令牌桶限速（默认每节点 20 条/秒、突发 60；每 Actor 5 条/秒、突发 20，可配置） |
 
@@ -694,7 +699,7 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 3. 目标节点处于 `Live` 状态时，提交后立即推送 `wake` 帧；不在线时 `message.send` 的结果带上 `offlineMentions`。
 4. 节点重连追平后，Hub 重发该节点名下所有未确认的唤醒。
 5. 本机投递成功后回 `wake.ack`，Hub 写入 `acked_at`。
-6. 常驻公共 Agent 的唤醒由 Hub 在主线程内部直接投递。
+6. 常驻公共 Agent 的唤醒由 Hub 在主线程内部直接投递（`openResidentWakes()`），不计入队长节点的 `openWakesFor()` 重发列表。
 
 **本机侧（AgentBridge，与 DSH `sendMessage` 语义一致）**
 

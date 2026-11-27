@@ -8,6 +8,7 @@ import {
   CommandFrameSchema,
   DEFAULT_GENERAL_CHANNEL_ID,
   MAX_BASELINE_CHUNK_BYTES,
+  MAX_EVENT_PAYLOAD_BYTES,
   createActorId,
   createChannelId,
   createMessageId,
@@ -74,8 +75,10 @@ import {
   type TaskRow,
 } from './tasks.js'
 import {
+  ackResidentWakes,
   ackWakesForNode,
   insertPendingWake,
+  openResidentWakes,
   openWakesForNode,
   resolveCausalHop,
 } from './wakes.js'
@@ -306,6 +309,8 @@ export interface RoomHubOpenOptions {
     readonly ackedWakeRetentionMs?: number
   }
   readonly now?: () => number
+  /** Called when an `onCommitted` listener throws (default: `process.emitWarning`). */
+  readonly onListenerError?: (err: unknown) => void
 }
 
 export interface HubCommittedBatch {
@@ -326,6 +331,7 @@ export class RoomHub {
   private readonly agentActivities = new Map<ActorId, AgentActivityState>()
   private readonly now: () => number
   private readonly retentionLimits?: RoomHubOpenOptions['retentionLimits']
+  private readonly onListenerError: (err: unknown) => void
   private commitsSincePrune = 0
   private closed = false
 
@@ -336,6 +342,8 @@ export class RoomHub {
   ) {
     this.now = opts.now ?? (() => Date.now())
     this.retentionLimits = opts.retentionLimits
+    this.onListenerError = opts.onListenerError
+      ?? (err => process.emitWarning(`RoomHub onCommitted listener failed: ${err instanceof Error ? err.message : String(err)}`))
     this.rateLimiter = new HubRateLimiter(opts.rateLimits)
     this.auth = new HubAuthManager(
       this.db,
@@ -752,7 +760,8 @@ export class RoomHub {
       nodeId: actorRow.node_id as NodeId,
       reqId,
       caller: mapActorRow(actorRow),
-      callerNodeRole: 'captain',
+      // L1 v6.4 §5.3: resident agents are authorized as ordinary members (no captain privileges)
+      callerNodeRole: 'member',
       action,
       causeSeqs,
       recordReceipt: false,
@@ -903,7 +912,15 @@ export class RoomHub {
     }
 
     const finalizeEvent = (seq: number, event: DomainEvent): void => {
-      this.db.prepare('UPDATE event_log SET payload_json = ? WHERE seq = ?').run(JSON.stringify(event), seq)
+      const payloadJson = JSON.stringify(event)
+      const payloadBytes = utf8Encoder.encode(payloadJson).byteLength
+      if (payloadBytes > MAX_EVENT_PAYLOAD_BYTES) {
+        throw new HubCommandFailure(
+          'VALIDATION_FAILED',
+          `Event payload is ${payloadBytes} bytes, exceeding the ${MAX_EVENT_PAYLOAD_BYTES}-byte limit`,
+        )
+      }
+      this.db.prepare('UPDATE event_log SET payload_json = ? WHERE seq = ?').run(payloadJson, seq)
       committedEvents.push({ seq, event })
     }
 
@@ -917,6 +934,16 @@ export class RoomHub {
           this.db.exec('COMMIT')
           return JSON.parse(dup.response_json) as CommandResultFrame
         }
+      }
+
+      if (
+        caller.kind === 'resident_agent'
+        && (action.type === 'actor.upsert_agent' || action.type === 'actor.set_enabled' || action.type === 'wake.ack')
+      ) {
+        throw new HubCommandFailure('FORBIDDEN', `Resident agents cannot execute ${action.type}`)
+      }
+      if (action.type === 'actor.upsert_agent' && caller.kind !== 'human') {
+        throw new HubCommandFailure('FORBIDDEN', 'Only human actors can register or update agents')
       }
 
       this.db.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_id = ?').run(nowMs, nodeId)
@@ -1457,13 +1484,20 @@ export class RoomHub {
     } catch (err) {
       this.db.exec('ROLLBACK')
       if (err instanceof HubCommandFailure) {
-        return {
+        const errFrame: CommandResultFrame = {
           kind: 'err',
           reqId,
           code: err.code,
           message: err.message,
           ...(err.latest === undefined ? {} : { latest: err.latest }),
         }
+        // L1 v6.4 §3.1: record business failures so a replayed reqId returns the original error (at-most-once)
+        if (recordReceipt) {
+          this.db
+            .prepare('INSERT OR IGNORE INTO command_receipts (node_id, req_id, seq, response_json, created_at) VALUES (?, ?, NULL, ?, ?)')
+            .run(nodeId, reqId, JSON.stringify(errFrame), nowMs)
+        }
+        return errFrame
       }
       throw err
     }
@@ -1582,6 +1616,14 @@ export class RoomHub {
     return openWakesForNode(this.db, nodeId)
   }
 
+  openResidentWakes(): WakeView[] {
+    return openResidentWakes(this.db)
+  }
+
+  ackResidentWakes(wakeIds: readonly string[]): number {
+    return ackResidentWakes(this.db, wakeIds, this.now())
+  }
+
   pruneRetention(): void {
     pruneHubRetention(this.db, { nowMs: this.now(), ...this.retentionLimits })
   }
@@ -1595,7 +1637,11 @@ export class RoomHub {
 
   private notifyCommitted(batch: HubCommittedBatch): void {
     for (const listener of [...this.listeners]) {
-      listener(batch)
+      try {
+        listener(batch)
+      } catch (err) {
+        this.onListenerError(err)
+      }
     }
   }
 
