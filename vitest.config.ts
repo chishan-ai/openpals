@@ -8,6 +8,22 @@ export default defineConfig({
   resolve: {
     alias: [
       {
+        find: /^@dsh-multiplayer\/protocol\/node$/,
+        replacement: resolve(import.meta.dirname, 'packages/protocol/src/node.ts'),
+      },
+      {
+        find: /^@dsh-multiplayer\/protocol$/,
+        replacement: resolve(import.meta.dirname, 'packages/protocol/src/index.ts'),
+      },
+      {
+        find: /^@dsh-multiplayer\/host$/,
+        replacement: resolve(import.meta.dirname, 'packages/host/src/index.ts'),
+      },
+      {
+        find: /^@dsh-multiplayer\/relay$/,
+        replacement: resolve(import.meta.dirname, 'packages/relay/src/index.ts'),
+      },
+      {
         find: /^@deepseek-ai\/(.+)$/,
         replacement: resolve(dshModulesDir, '@deepseek-ai/$1'),
       },
