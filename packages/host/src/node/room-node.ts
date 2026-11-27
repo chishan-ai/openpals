@@ -29,6 +29,7 @@ import {
 import {
   ProtocolHandshakeError,
   clientHandshake,
+  deriveRelayJoinToken,
   type HandshakeErrorCode,
   type NodeIdentity,
   type SecureChannel,
@@ -38,6 +39,7 @@ import type { HubSyncCoordinator } from './sync-session.js'
 import { MirrorBaselineError, MirrorSeqGapError, MirrorStore, type MessagePage } from './mirror-store.js'
 import type { RoomRegistryStore } from '../storage/local-files.js'
 import type { ConnectEndpoint, Transport } from '../transport/direct-transport.js'
+import { RelayConnectError } from '../transport/relay-transport.js'
 
 export interface Observable<T> {
   readonly current: T
@@ -508,7 +510,19 @@ export class MemberRoomNode implements RoomNode {
         this.localSas = undefined
 
         if (this.closed) return
-        if (err instanceof ProtocolHandshakeError && TERMINAL_AUTH_CODES.has(err.code)) {
+        if (err instanceof RelayConnectError) {
+          if (err.code === 'UNAUTHORIZED' || err.code === 'HOST_TOKEN_MISMATCH' || err.code === 'BAD_FRAME') {
+            this.terminalStopped = true
+            this.lastError = `${err.code}: ${err.message}`
+            if (err.code === 'UNAUTHORIZED' && !this.pendingInvite && this.opts.registry.get(this.roomId)) {
+              this.opts.registry.update(this.roomId, { autoConnect: false })
+            }
+            this.setConnection('idle')
+            return
+          }
+          this.lastError = `${err.code}: ${err.message}`
+          this.setConnection('host_offline')
+        } else if (err instanceof ProtocolHandshakeError && TERMINAL_AUTH_CODES.has(err.code)) {
           this.terminalStopped = true
           this.lastError = `${err.code}: ${err.message}`
           if (err.code === 'NODE_REVOKED' && this.opts.registry.get(this.roomId)) {
@@ -516,11 +530,11 @@ export class MemberRoomNode implements RoomNode {
           }
           this.setConnection('idle')
           return
+        } else {
+          this.lastError = err instanceof Error ? err.message : String(err)
+          // After failing to reach host, reflect `host_offline` while waiting for backoff retry (L1 §3.5)
+          this.setConnection('host_offline')
         }
-
-        this.lastError = err instanceof Error ? err.message : String(err)
-        // After failing to reach host, reflect `host_offline` while waiting for backoff retry (L1 §3.5)
-        this.setConnection('host_offline')
       }
 
       if (this.closed || this.terminalStopped) return
@@ -543,6 +557,10 @@ export class MemberRoomNode implements RoomNode {
         mode: this.pendingInvite.mode,
         authority: this.pendingInvite.authority,
         tls: this.pendingInvite.tls,
+        roomId: this.roomId,
+        ...(this.pendingInvite.mode === 'relay'
+          ? { relayAccessToken: deriveRelayJoinToken(this.pendingInvite.psk, this.roomId) }
+          : {}),
       }
     }
     const reg = this.opts.registry.get(this.roomId)
@@ -553,6 +571,8 @@ export class MemberRoomNode implements RoomNode {
       mode: reg.mode,
       authority: reg.authority,
       tls: reg.tls,
+      roomId: this.roomId,
+      ...(reg.mode === 'relay' && reg.relayDoorToken ? { relayAccessToken: reg.relayDoorToken } : {}),
     }
   }
 

@@ -7,6 +7,7 @@ import {
   createRoomId,
   formatInviteUri,
   parseInviteUri,
+  resolveInviteWebSocketUrl,
   type ActorId,
   type ActorView,
   type CommandAction,
@@ -22,7 +23,11 @@ import {
 } from '@dsh-multiplayer/protocol'
 import {
   computePublicKeyFingerprint,
+  deriveRelayJoinToken,
   generatePsk,
+  generateSecretToken,
+  sha256Hex,
+  type HostedRoomSecurity,
   type NodeIdentity,
 } from '@dsh-multiplayer/protocol/node'
 import { AgentBridge } from '../bridge/agent-bridge.js'
@@ -47,6 +52,7 @@ import {
   writeRoomSecrets,
 } from '../storage/local-files.js'
 import { DirectTransport, type Transport } from '../transport/direct-transport.js'
+import { RelayTransport } from '../transport/relay-transport.js'
 
 export interface BindAgentRequest {
   readonly roomId: RoomId
@@ -77,6 +83,10 @@ interface HostedRoomBundle {
   readonly roomId: RoomId
   readonly hub: RoomHub
   psk: Uint8Array
+  relay?: {
+    readonly url: string
+    readonly hostToken: string
+  }
   readonly coordinator: HubSyncCoordinator
   readonly node: CaptainRoomNode
   readonly offSummary: () => void
@@ -140,12 +150,14 @@ export class RoomManager {
     this.supervisor = new HubWorkerSupervisor({
       listenHost: opts.listenHost,
       listenPort: opts.listenPort ?? 0,
+      // Defer opening an inbound TCP port until a `direct`/`tunnel` room is hosted (unless explicit port > 0)
+      lazyListen: !(opts.listenPort && opts.listenPort > 0),
     })
 
     const directTransport = new DirectTransport()
+    const relayTransport = new RelayTransport()
     this.transportFactory = opts.transportFactory ?? ((mode) => {
-      if (mode === 'direct' || mode === 'tunnel') return directTransport
-      throw new Error(`Transport mode "${mode}" requires M5b RelayTransport`)
+      return mode === 'relay' ? relayTransport : directTransport
     })
 
     this.rooms = new MutableObservable<readonly LocalRoomSummary[]>(this.computeRoomSummaries())
@@ -168,6 +180,10 @@ export class RoomManager {
     return this.supervisor.address?.port ?? 0
   }
 
+  get defaultRelayUrl(): string | undefined {
+    return this.opts.relayUrl?.trim() || undefined
+  }
+
   getRoomNode(roomId: RoomId): RoomNode | undefined {
     return this.activeRooms.get(roomId)?.node
   }
@@ -178,10 +194,15 @@ export class RoomManager {
     for (const entry of entries) {
       try {
         if (entry.role === 'captain') {
+          const relayUrl = entry.mode === 'relay'
+            ? (this.defaultRelayUrl ?? resolveInviteWebSocketUrl({ authority: entry.authority, tls: entry.tls }))
+            : undefined
           await this.openHostedRoomInternal({
             existingRoomId: entry.roomId,
             name: entry.roomName,
             mode: entry.mode,
+            relayUrl,
+            waitRelayBind: false,
           })
         } else {
           this.mountMemberRoomInternal({
@@ -221,11 +242,16 @@ export class RoomManager {
 
     // L2 §2.2: if a hosted room with the same name already exists on this machine, reopen it!
     const existingEntry = this.registry.list().find(e => e.role === 'captain' && e.roomName === cleanName)
+    const relayUrl = req.mode === 'relay' ? (req.relayUrl?.trim() || this.defaultRelayUrl) : undefined
+    if (req.mode === 'relay' && !relayUrl) {
+      throw new Error('Hosting a relay room requires a relayUrl')
+    }
     const bundle = await this.openHostedRoomInternal({
       existingRoomId: existingEntry?.roomId,
       name: cleanName,
       mode: req.mode,
-      relayUrl: req.relayUrl,
+      relayUrl,
+      waitRelayBind: req.mode === 'relay',
     })
 
     const invite = await this.createInvite(bundle.roomId)
@@ -291,7 +317,10 @@ export class RoomManager {
     const bundle = this.requireHostedRoom(roomId)
     const reg = this.registry.get(roomId)
     const mode = reg?.mode ?? 'direct'
-    const authority = mode === 'direct' ? this.supervisor.authority : (reg?.authority ?? this.supervisor.authority)
+    const authority = mode === 'direct' ? this.supervisor.authority : reg?.authority
+    if (!authority) {
+      throw new Error(`Missing authority for hosted room ${roomId} (mode=${mode})`)
+    }
     const ttlMs = opts?.ttlHours !== undefined ? opts.ttlHours * 3_600_000 : undefined
     const ticket = bundle.hub.createTicket({
       maxUses: opts?.maxUses,
@@ -322,11 +351,11 @@ export class RoomManager {
         relayDoorToken: bundle.hub.relayDoorToken,
         ...(prevSecrets?.relayHostToken ? { relayHostToken: prevSecrets.relayHostToken } : {}),
       })
-      bundle.coordinator.updateSecurity({
-        roomId,
-        psk: nextPsk,
-        captainPrivateKeyPkcs8: this.identity.privateKeyPkcs8,
-      })
+      const nextSecurity = this.buildRoomSecurity(roomId, nextPsk, bundle.hub.relayDoorToken, bundle.relay)
+      bundle.coordinator.updateSecurity(nextSecurity)
+      if (nextSecurity.relay) {
+        this.supervisor.updateRelayTokens(roomId, nextSecurity.relay.joinTokenHash, nextSecurity.relay.doorTokenHash)
+      }
     }
   }
 
@@ -349,6 +378,11 @@ export class RoomManager {
       })
       if (this.registry.get(roomId)) {
         this.registry.update(roomId, { relayDoorToken: res.newRelayDoorToken })
+      }
+      if (bundle.relay) {
+        const nextSecurity = this.buildRoomSecurity(roomId, bundle.psk, res.newRelayDoorToken, bundle.relay)
+        bundle.coordinator.updateSecurity(nextSecurity)
+        this.supervisor.updateRelayTokens(roomId, nextSecurity.relay!.joinTokenHash, nextSecurity.relay!.doorTokenHash)
       }
     }
     this.refreshRoomsObservable()
@@ -467,11 +501,35 @@ export class RoomManager {
   // Internal helpers
   // ---------------------------------------------------------------------------
 
+  private buildRoomSecurity(
+    roomId: RoomId,
+    psk: Uint8Array,
+    relayDoorToken: string,
+    relay?: { readonly url: string; readonly hostToken: string },
+  ): HostedRoomSecurity {
+    return {
+      roomId,
+      psk,
+      captainPrivateKeyPkcs8: this.identity.privateKeyPkcs8,
+      ...(relay === undefined
+        ? {}
+        : {
+            relay: {
+              url: relay.url,
+              hostToken: relay.hostToken,
+              joinTokenHash: sha256Hex(deriveRelayJoinToken(psk, roomId)),
+              doorTokenHash: sha256Hex(relayDoorToken),
+            },
+          }),
+    }
+  }
+
   private async openHostedRoomInternal(params: {
     existingRoomId?: RoomId
     name: string
     mode: InviteMode
     relayUrl?: string
+    waitRelayBind?: boolean
   }): Promise<HostedRoomBundle> {
     if (params.existingRoomId) {
       const alreadyActive = this.activeRooms.get(params.existingRoomId)
@@ -487,7 +545,11 @@ export class RoomManager {
       }
     }
 
-    await this.supervisor.start()
+    if (params.mode === 'relay') {
+      await this.supervisor.start()
+    } else {
+      await this.supervisor.ensureListening()
+    }
 
     const targetRoomId = params.existingRoomId ?? createRoomId(this.now())
     const hub = params.existingRoomId
@@ -509,19 +571,37 @@ export class RoomManager {
     if (existingSecrets?.relayDoorToken) {
       hub.rotateRelayDoorToken(existingSecrets.relayDoorToken)
     }
+
+    let relayMeta: { readonly url: string; readonly hostToken: string } | undefined
+    let authority: string
+    let tls: boolean
+    if (params.mode === 'relay') {
+      if (!params.relayUrl) {
+        hub.close()
+        throw new Error('Relay mode requires a relayUrl')
+      }
+      const parsedRelay = new URL(params.relayUrl)
+      tls = parsedRelay.protocol === 'wss:' || parsedRelay.protocol === 'https:'
+      authority = parsedRelay.host
+      const wsProtocol = tls ? 'wss:' : 'ws:'
+      const normalizedRelayUrl = `${wsProtocol}//${parsedRelay.host}${parsedRelay.pathname === '/' ? '' : parsedRelay.pathname}`
+      const hostToken = existingSecrets?.relayHostToken ?? generateSecretToken()
+      relayMeta = { url: normalizedRelayUrl, hostToken }
+    } else {
+      authority = this.supervisor.authority
+      tls = false
+    }
+
     writeRoomSecrets(this.dataDir, {
       roomId,
       psk,
       relayDoorToken: hub.relayDoorToken,
-      ...(existingSecrets?.relayHostToken ? { relayHostToken: existingSecrets.relayHostToken } : {}),
+      ...(relayMeta
+        ? { relayHostToken: relayMeta.hostToken }
+        : existingSecrets?.relayHostToken
+          ? { relayHostToken: existingSecrets.relayHostToken }
+          : {}),
     })
-
-    const authority = params.mode === 'relay' && params.relayUrl
-      ? new URL(params.relayUrl).host
-      : this.supervisor.authority
-    const tls = params.mode === 'relay' && params.relayUrl
-      ? params.relayUrl.startsWith('wss://') || params.relayUrl.startsWith('https://')
-      : false
 
     const prevReg = this.registry.get(roomId)
     this.registry.upsert({
@@ -538,16 +618,8 @@ export class RoomManager {
       lastHostedAt: this.now(),
     })
 
-    const coordinator = new HubSyncCoordinator(
-      hub,
-      this.supervisor,
-      {
-        roomId,
-        psk,
-        captainPrivateKeyPkcs8: this.identity.privateKeyPkcs8,
-      },
-      this.now,
-    )
+    const security = this.buildRoomSecurity(roomId, psk, hub.relayDoorToken, relayMeta)
+    const coordinator = new HubSyncCoordinator(hub, this.supervisor, security, this.now)
     const node = new CaptainRoomNode({
       hub,
       registry: this.registry,
@@ -562,6 +634,7 @@ export class RoomManager {
       roomId,
       hub,
       psk,
+      ...(relayMeta ? { relay: relayMeta } : {}),
       coordinator,
       node,
       offSummary,
@@ -573,6 +646,20 @@ export class RoomManager {
     // Re-deliver any unacknowledged wakes for captain-owned bound agents on reopen
     for (const wake of hub.openWakesFor(this.identity.nodeId)) {
       this.agentBridge.enqueueWake(roomId, wake)
+    }
+
+    if (params.mode === 'relay' && params.waitRelayBind) {
+      try {
+        await this.supervisor.waitForRelayBound(roomId)
+      } catch (err) {
+        this.teardownActiveRoom(roomId)
+        if (!params.existingRoomId) {
+          this.registry.remove(roomId)
+          rmSync(roomDir(this.dataDir, roomId), { recursive: true, force: true })
+        }
+        this.refreshRoomsObservable()
+        throw err
+      }
     }
 
     return bundle

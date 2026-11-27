@@ -48,7 +48,11 @@ function defaultWorkerScriptUrl(): URL {
 export class HubWorkerSupervisor {
   private worker: Worker | undefined
   private readonly rooms = new Map<RoomId, { security: HostedRoomSecurity; handler: RoomWorkerHandler }>()
+  private readonly relayBoundRooms = new Set<RoomId>()
+  private readonly relayBoundWaiters = new Map<RoomId, Set<() => void>>()
   private listenAddress: { host: string; port: number } | undefined
+  private listenPromise: Promise<{ host: string; port: number }> | undefined
+  private workerReady = false
   private closed = false
 
   constructor(private readonly opts: HubWorkerSupervisorOptions = {}) {}
@@ -59,15 +63,15 @@ export class HubWorkerSupervisor {
 
   get authority(): string {
     if (!this.listenAddress) {
-      throw new Error('HubWorkerSupervisor is not started yet')
+      throw new Error('HubWorkerSupervisor inbound listener is not started yet')
     }
     const { host, port } = this.listenAddress
     return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`
   }
 
-  async start(): Promise<{ host: string; port: number }> {
+  async start(): Promise<{ host: string; port: number } | undefined> {
     if (this.closed) throw new Error('HubWorkerSupervisor has been closed')
-    if (this.listenAddress) return this.listenAddress
+    if (this.workerReady) return this.listenAddress
 
     const listenHost = this.opts.listenHost ?? resolveDefaultListenHost()
     if ((listenHost === '0.0.0.0' || listenHost === '::') && !this.opts.allowWildcardBind) {
@@ -76,10 +80,12 @@ export class HubWorkerSupervisor {
       )
     }
 
+    const lazyListen = this.opts.lazyListen === true
     const scriptUrl = this.opts.workerScriptUrl ?? defaultWorkerScriptUrl()
     const workerData: HubWorkerInitData = {
       listenHost,
       listenPort: this.opts.listenPort ?? 0,
+      ...(lazyListen ? { lazyListen: true } : {}),
       ...(this.opts.handshakePerIpPerSec === undefined ? {} : { handshakePerIpPerSec: this.opts.handshakePerIpPerSec }),
       ...(this.opts.handshakePerIpBurst === undefined ? {} : { handshakePerIpBurst: this.opts.handshakePerIpBurst }),
       ...(this.opts.maxConcurrentHandshakes === undefined ? {} : { maxConcurrentHandshakes: this.opts.maxConcurrentHandshakes }),
@@ -101,38 +107,117 @@ export class HubWorkerSupervisor {
         case 'closed':
           this.rooms.get(msg.roomId)?.handler.onClosed(msg)
           break
+        case 'relay_bound': {
+          this.relayBoundRooms.add(msg.roomId)
+          const waiters = this.relayBoundWaiters.get(msg.roomId)
+          if (waiters) {
+            this.relayBoundWaiters.delete(msg.roomId)
+            for (const fn of waiters) fn()
+          }
+          break
+        }
         case 'listening':
+          this.listenAddress = { host: msg.host, port: msg.port }
+          break
+        case 'ready':
         case 'pong':
           break
       }
     })
 
-    const addr = await new Promise<{ host: string; port: number }>((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const onMsg = (msg: WorkerToMain) => {
         if (msg.t === 'listening') {
-          worker.off('error', onErr)
-          worker.off('exit', onPrematureExit)
-          resolve({ host: msg.host, port: msg.port })
+          this.listenAddress = { host: msg.host, port: msg.port }
+          cleanup()
+          resolve()
+        } else if (lazyListen && msg.t === 'ready') {
+          cleanup()
+          resolve()
         }
       }
       const onErr = (err: Error) => {
-        worker.off('message', onMsg)
-        worker.off('exit', onPrematureExit)
+        cleanup()
         reject(err)
       }
       const onPrematureExit = (code: number) => {
-        worker.off('message', onMsg)
-        worker.off('error', onErr)
+        cleanup()
         reject(new Error(`hub-worker exited prematurely with code ${code}`))
       }
-      worker.once('message', onMsg)
+      const cleanup = () => {
+        worker.off('message', onMsg)
+        worker.off('error', onErr)
+        worker.off('exit', onPrematureExit)
+      }
+      worker.on('message', onMsg)
       worker.once('error', onErr)
       worker.once('exit', onPrematureExit)
     })
 
-    this.listenAddress = addr
+    this.workerReady = true
     this.syncRoomsToWorker()
-    return addr
+    return this.listenAddress
+  }
+
+  /** Lazily bind the inbound TCP/WS listener when a `direct` or `tunnel` room is hosted. */
+  async ensureListening(): Promise<{ host: string; port: number }> {
+    await this.start()
+    if (this.listenAddress) return this.listenAddress
+    if (this.listenPromise) return await this.listenPromise
+
+    const worker = this.worker
+    if (!worker) throw new Error('hub-worker is not running')
+
+    this.listenPromise = new Promise<{ host: string; port: number }>((resolve, reject) => {
+      const onMsg = (msg: WorkerToMain) => {
+        if (msg.t === 'listening') {
+          cleanup()
+          this.listenAddress = { host: msg.host, port: msg.port }
+          resolve(this.listenAddress)
+        }
+      }
+      const onErr = (err: Error) => {
+        cleanup()
+        reject(err)
+      }
+      const onExit = (code: number) => {
+        cleanup()
+        reject(new Error(`hub-worker exited before listening (code ${code})`))
+      }
+      const cleanup = () => {
+        worker.off('message', onMsg)
+        worker.off('error', onErr)
+        worker.off('exit', onExit)
+      }
+      worker.on('message', onMsg)
+      worker.once('error', onErr)
+      worker.once('exit', onExit)
+      this.post({ t: 'listen' })
+    })
+    return await this.listenPromise
+  }
+
+  /** Wait until `hub-worker` completes initial `host_bound` on the blind relay for `roomId`. */
+  async waitForRelayBound(roomId: RoomId, timeoutMs = 5_000): Promise<void> {
+    if (this.relayBoundRooms.has(roomId)) return
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.relayBoundWaiters.get(roomId)?.delete(onBound)
+        reject(new Error(`Timed out waiting for relay host_bound on room ${roomId} (${timeoutMs}ms)`))
+      }, timeoutMs)
+      timer.unref?.()
+
+      const onBound = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      let set = this.relayBoundWaiters.get(roomId)
+      if (!set) {
+        set = new Set()
+        this.relayBoundWaiters.set(roomId, set)
+      }
+      set.add(onBound)
+    })
   }
 
   registerRoom(security: HostedRoomSecurity, handler: RoomWorkerHandler): void {
@@ -143,11 +228,16 @@ export class HubWorkerSupervisor {
   updateRoomSecurity(security: HostedRoomSecurity): void {
     const cur = this.rooms.get(security.roomId)
     if (!cur) return
+    if (cur.security.relay?.url !== security.relay?.url || cur.security.relay?.hostToken !== security.relay?.hostToken) {
+      this.relayBoundRooms.delete(security.roomId)
+    }
     this.rooms.set(security.roomId, { security, handler: cur.handler })
     this.syncRoomsToWorker()
   }
 
   unregisterRoom(roomId: RoomId): void {
+    this.relayBoundRooms.delete(roomId)
+    this.relayBoundWaiters.delete(roomId)
     if (this.rooms.delete(roomId)) {
       this.syncRoomsToWorker()
     }
@@ -174,9 +264,13 @@ export class HubWorkerSupervisor {
     if (this.closed) return
     this.closed = true
     this.rooms.clear()
+    this.relayBoundRooms.clear()
+    this.relayBoundWaiters.clear()
     const worker = this.worker
     this.worker = undefined
     this.listenAddress = undefined
+    this.listenPromise = undefined
+    this.workerReady = false
     if (!worker) return
 
     await new Promise<void>((resolve) => {
@@ -198,7 +292,7 @@ export class HubWorkerSupervisor {
   }
 
   private syncRoomsToWorker(): void {
-    if (!this.worker || !this.listenAddress) return
+    if (!this.worker || !this.workerReady) return
     this.post({
       t: 'rooms',
       rooms: [...this.rooms.values()].map(r => r.security),
