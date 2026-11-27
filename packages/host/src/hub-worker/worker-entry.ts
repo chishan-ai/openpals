@@ -23,7 +23,7 @@ const server = createServer((_req, res) => {
 server.listen(0, '127.0.0.1', () => {
   const addr = server.address()
   const listenPort = typeof addr === 'object' && addr !== null ? addr.port : 0
-  const sampleBytes = new TextEncoder().encode('dsh-multiplayer-p0-worker')
+  const sampleBytes = new Uint8Array(32).fill(0x42)
   const outbound: WorkerOutbound = {
     t: 'listening',
     host: '127.0.0.1',

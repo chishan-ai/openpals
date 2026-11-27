@@ -1,24 +1,15 @@
 import { z } from 'zod'
 
-declare const roomIdBrand: unique symbol
-declare const nodeIdBrand: unique symbol
-declare const actorIdBrand: unique symbol
-declare const handleBrand: unique symbol
-declare const channelIdBrand: unique symbol
-declare const threadIdBrand: unique symbol
-declare const messageIdBrand: unique symbol
-declare const taskIdBrand: unique symbol
+export * from './ids.js'
+export * from './views.js'
+export * from './events.js'
+export * from './frames.js'
+export * from './invite.js'
 
-export type RoomId = string & { readonly [roomIdBrand]: true }
-export type NodeId = string & { readonly [nodeIdBrand]: true }
-export type ActorId = string & { readonly [actorIdBrand]: true }
-export type Handle = string & { readonly [handleBrand]: true }
-export type ChannelId = string & { readonly [channelIdBrand]: true }
-export type ThreadId = string & { readonly [threadIdBrand]: true }
-export type MessageId = string & { readonly [messageIdBrand]: true }
-export type TaskId = string & { readonly [taskIdBrand]: true }
-
-export const HandleSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{1,31}$/)
+// ============================================================================
+// Temporary P0 Compatibility Frames (retained through M5b, retired in M6a/M7
+// per `docs/design/development-plan.md` §三)
+// ============================================================================
 
 export const P0ClientFrameSchema = z.discriminatedUnion('kind', [
   z.object({
