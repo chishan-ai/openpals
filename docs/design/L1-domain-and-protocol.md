@@ -1,7 +1,9 @@
-# `dsh-multiplayer` L1 设计（v6.2）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.3）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
-> **v6.2 说明**：合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：一条指令一个事件一个 `seq`（跳数超限不再另发系统消息）、新增 5.5 领域事件与共享视图类型、读指令不写日志、追平后补发瞬态快照、房间能力改在 `agent/created` 安装、常驻 Agent 工具限制改用公开接口、`approve` 不产生唤醒。上层约束见 [L0 v2.7](L0-architecture.md)，接口契约见 [L2 v3.2](L2-interfaces.md)。
+> **v6.3 说明**：合入开发计划二轮自审修正：`/multiplayer/ws` 补齐 `registry.ensure_agent_session`（在前端跳转前惰性落盘预留 Session）与 `room.mark_read`（推进 `rooms_registry.json` 中的 `lastReadSeq` 清零未读与 `@` 角标）；明确快照每频道默认最近 50 条且单块 `sync.baseline_chunk <= 128 KiB` 分片规则（避免超出盲中继 256 KiB 上限）；定稿 §5.3 默认令牌桶限速参数；`dsh.client.inject` 补齐 `@deepseek-ai/dsh-client-ui-workspace`。上层约束见 [L0 v2.7](L0-architecture.md)，接口契约见 [L2 v3.3](L2-interfaces.md)。
+>
+> **v6.2 说明**：合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：一条指令一个事件一个 `seq`（跳数超限不再另发系统消息）、新增 5.5 领域事件与共享视图类型、读指令不写日志、追平后补发瞬态快照、房间能力改在 `agent/created` 安装、常驻 Agent 工具限制改用公开接口、`approve` 不产生唤醒。
 >
 > **v6.1 说明**：在 v6（完整自包含版）基础上，已同步合入 [L2 设计评审](../reviews/06-L2-review.md) 发现的跨层协议与前端清单修正（补齐成员上行瞬态 `ClientEphemeralFrame`、`message.send` 自动建串与 `thread.set_status`、`history.page` / `search.messages` 可选游标、`/multiplayer/ws` 的 `registry.result` 与房间激活/管理帧、`MessageSource.triggerSeqs` 数组、修正 `tools/pre-execute` `{ kind: 'ask' }` 与 `dsh.client` 清单）。上层约束见 [L0 v2.6](L0-architecture.md)，接口契约见 [L2 v2](L2-interfaces.md)。
 
@@ -63,7 +65,7 @@ dshm://<authority>/<roomId>?m=<direct|tunnel|relay>&t=<ticketId>&h=<captainKeyFp
 | 路径 | 所在机器 | 内容 | 权限 |
 | :--- | :--- | :--- | :--- |
 | `identity.json` | 所有人 | 本机 `NodeId` 与 Ed25519 密钥对 | 0600 |
-| `rooms_registry.json` | 所有人 | 托管和加入的所有房间：`{ roomId, roomName, role, mode, authority, captainPubKeyB64, relayDoorToken?, autoConnect, lastHostedAt? }` | 0600 |
+| `rooms_registry.json` | 所有人 | 托管和加入的所有房间：`{ roomId, roomName, role, mode, authority, captainPubKeyB64, relayDoorToken?, autoConnect, lastReadSeq, lastHostedAt? }` | 0600 |
 | `bindings.json` | 所有人 | 以 `(roomId, actorId)` 为键：`{ handle, sessionId, workspacePath, agentPreset?, roleSummary, dailyTokenLimit }`。不同键必须对应不同的 `SessionId` | 0600 |
 | `rooms/<roomId>/secrets.json` | 队长 | PSK、中继 host 令牌、当前 `relayDoorToken` 原文 | 0600 |
 | `rooms/<roomId>/room.v1.sqlite` | 队长 | Hub 权威数据库 | 0600 |
@@ -390,14 +392,14 @@ stateDiagram-v2
 ```ts
 type SyncFrame =
   | { kind: 'sync.hello'; lastAppliedSeq: number }
-  | { kind: 'sync.baseline_chunk'; atSeq: number; index: number; part: BaselinePart }  // 每块不超过帧上限
+  | { kind: 'sync.baseline_chunk'; atSeq: number; index: number; part: BaselinePart }  // 序列化后每块 <= 128 KiB（留足加密与 256 KiB 中继余量）；index=0 清空镜像旧表，后续块追加合并
   | { kind: 'sync.baseline_end'; atSeq: number; totalChunks: number }
   | { kind: 'sync.catchup_done'; headSeq: number }
 
 type BaselinePart =
   | { type: 'room'; room: RoomMetaView; nodes: NodeView[]; actors: ActorView[] }
   | { type: 'channels'; channels: ChannelView[]; threads: ThreadView[] }
-  | { type: 'messages'; channelId: ChannelId; messages: MessageView[] }   // 每个频道最近 N 条
+  | { type: 'messages'; channelId: ChannelId; messages: MessageView[] }   // 每个频道默认最近 50 条；超 128 KiB 时拆为多个同类型 chunk
   | { type: 'tasks'; tasks: TaskView[]; deps: TaskDepView[] }
   | { type: 'memory'; docs: MemoryDocView[] }
 
@@ -474,7 +476,7 @@ type PushFrame =
 | 注册 Agent | 节点只能在自己名下注册或修改 Agent；`handle` 冲突返回 `HANDLE_TAKEN` |
 | 常驻公共 Agent | 只能由 Hub 主线程内部直接调用领域方法，任何网络指令以它的身份执行都返回 `FORBIDDEN` |
 | 节点状态 | 已吊销节点的连接立即断开，未完成指令丢弃 |
-| 限速 | 按节点和 Actor 分别限速 |
+| 限速 | 按节点和 Actor 分别令牌桶限速（默认每节点 20 条/秒、突发 60；每 Actor 5 条/秒、突发 20，可配置） |
 
 ### 5.4 本机浏览器通道（`/multiplayer/ws`）
 
@@ -504,6 +506,8 @@ type BrowserUpstreamFrame =
   | { kind: 'registry.bind_local_agent'; reqId: string; roomId: RoomId; handle: Handle; displayName: string;
       roleSummary: string; workspacePath: string; agentPreset?: string; dailyTokenLimit?: number }
   | { kind: 'registry.unbind_local_agent'; reqId: string; roomId: RoomId; actorId: ActorId }
+  | { kind: 'registry.ensure_agent_session'; reqId: string; roomId: RoomId; actorId: ActorId } // 前端跳转“打开会话”前通知 Host 惰性落盘预留 Session，返回 { sessionId }
+  | { kind: 'room.mark_read'; roomId: RoomId; upToSeq: number }     // 推进本机该房间已读游标 lastReadSeq，更新 unreadCount / mentionCount
   | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }   // 只允许本机人类 Actor 身份；Host 丢弃 causeSeqs，拒绝 wake.ack
 ```
 
@@ -740,7 +744,7 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 依据 [platform.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/web/src/platform.ts#L8-L15)、[tsdown.client.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/tsdown.client.ts#L1148) 与 [packages/client/AGENTS.md](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/AGENTS.md#L81-L86)：
 
 1. **外部化宿主共享模块基座（`PLATFORM_MODULES`）**：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-dockkit`。`@dsh-multiplayer/protocol` 在构建期直接内联进 `lib/client.js`。
-2. **`package.json` 声明规范**：必须提供 `./client` 导出（`exports["./client"] = "./lib/client.js"`），设置 `"dsh": { "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-primitives"] } }`。不声明 `dsh.client.external`（DSH 规定功能插件只用 `import type` 引用其他客户端插件，运行期通过 Cordis 服务与 `ctx.slots.inject` 交互）。
+2. **`package.json` 声明规范**：必须提供 `./client` 导出（`exports["./client"] = "./lib/client.js"`），设置 `"dsh": { "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-workspace", "@deepseek-ai/dsh-client-ui-primitives"] } }`。不声明 `dsh.client.external`（DSH 规定功能插件只用 `import type` 引用其他客户端插件，运行期通过 Cordis 服务与 `ctx.slots.inject` 交互）。
 3. **产物格式**：
 
    ```js

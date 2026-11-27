@@ -1,9 +1,11 @@
-# `dsh-multiplayer` 工程开发实施计划（v1.1）：P1 里程碑拆解、P0 桩退场与测试准出标准
+# `dsh-multiplayer` 工程开发实施计划（v1.2）：P1 里程碑拆解、P0 桩退场与测试准出标准
 
 > [!NOTE]
+> **v1.2 说明**：二轮严格自审修正：(1) 修复 M4→M6a 过渡期 `T0` 单测与 `/multiplayer/ws` 断裂问题（M0 先将 `p0-contracts.spec.ts` 解耦为直测 `compat.ts`，M4–M5b 保留 P0 WS 兼容适配直至 M6a 原子切换）；(2) 补齐前端“打开会话”前置 `registry.ensure_agent_session` 惰性建会话帧与 `@deepseek-ai/dsh-client-ui-workspace` 清单声明；(3) 明确快照 `N = 50` 与单块 `<= 128 KiB` 分片规则（防撑爆盲中继 256 KiB 上限）及 `mirror.v1.sqlite` 表范围；(4) 补齐本地已读游标 `lastReadSeq` 与 `room.mark_read` 角标清零机制；(5) 将限速默认参数直接定稿入 [L1 v6.3](L1-domain-and-protocol.md) 并修正文内残留编号。
+>
 > **v1.1 说明**：自查修正：M5、M6 各拆成两段并修正依赖顺序；本机身份与房间注册表提前到 M3；补上瞬态活动态上报、空会话防劫持、“打开会话”导航依赖；M7 增加真机双网络与真实桌面版人工验收；修正表数量与事件数量；测试分层改名 T0–T3，避免与 L0/L1/L2 文档名混淆。
 >
-> **v1 说明**：承接 [L0 v2.7](L0-architecture.md)、[L1 v6.2](L1-domain-and-protocol.md)、[L2 v3.2](L2-interfaces.md) 与 [08 P0 技术验证报告](../reviews/08-P0-report.md)。L0–L2 定义了“系统长什么样”，本文档定义“怎么一步步写出来、每步测什么、什么标准才算过关”，作为进入 P1 编码前与每一轮代码 Review 的验收标尺。
+> **v1 说明**：承接 [L0 v2.7](L0-architecture.md)、[L1 v6.3](L1-domain-and-protocol.md)、[L2 v3.3](L2-interfaces.md) 与 [08 P0 技术验证报告](../reviews/08-P0-report.md)。L0–L2 定义了“系统长什么样”，本文档定义“怎么一步步写出来、每步测什么、什么标准才算过关”，作为进入 P1 编码前与每一轮代码 Review 的验收标尺。
 
 ---
 
@@ -44,10 +46,10 @@
 | `.tools/` 硬编码路径耦合 | `vitest.config.ts`、`scripts/verify-p0-*.mjs` | **M0**：新增 `scripts/setup-dev-tools.sh` 一键拉起本地验证工具链，并支持环境变量覆盖路径 |
 | `P0ClientFrameSchema` / `P0ServerFrameSchema` | `packages/protocol/src/index.ts` | **M1** 保留兼容导出以维持 P0 E2E 不坏；**M6a** 前端切至正式 `BrowserUpstreamFrame` / `BrowserDownstreamFrame` 后在 **M7** 删除 |
 | `worker-entry.ts` P0 端口探针 | `packages/host/src/hub-worker/worker-entry.ts` | **M3** 直接升级为正式单文件 `hub-worker`（承载 `MainToWorker` / `WorkerToMain`、直连监听、握手解密与限速） |
-| `PersistedP0Binding` / `p0-bindings.json` 与桩版 `MultiplayerHostService` | `packages/host/src/index.ts` | **M4** 替换为正式 `RoomManager`（读写 `identity.json`、`rooms_registry.json`、`bindings.json`）与 `AgentBridge` + 7 个正式房间工具 |
-| `ClientP0Model` 与 P0 占位面板 | `packages/client-ui/src/client/index.tsx` | **M6a** 替换为正式 `ClientRoomModel` 与多房间工作台组件树 |
+| `PersistedP0Binding` / `p0-bindings.json` 与桩版 `MultiplayerHostService` | `packages/host/src/index.ts`、`tests/p0-contracts.spec.ts` | **M0** 先将 `p0-contracts.spec.ts` 解耦为直接测试 `compat.ts` / `schema.ts` / `hub-worker`（不再依赖桩服务方法）；**M4** 将主服务替换为正式 `RoomManager` + `AgentBridge`，但临时保留薄 P0 `/multiplayer/ws` 适配以维持 Web/Electron E2E 不坏，至 **M6a** 随正式 `BrowserChannel` 一并移除 |
+| `ClientP0Model` 与 P0 占位面板 | `packages/client-ui/src/client/index.tsx` | **M6a** 与正式 `BrowserChannel` 同一分支原子替换为 `ClientRoomModel` 与多房间工作台组件树 |
 | `bin/cli.js` 极简转发与 `relay` 空壳 | `packages/bundle/bin/cli.js`、`packages/relay/src/index.ts` | `relay` 在 **M5a** 实现完整无状态盲中继；`cli.js` 在 **M6b** 补齐插件自动检测安装与参数校验 |
-| `verify-p0-e2e.mjs` / `verify-p0-electron.mjs` | `scripts/` | **M7** 升级为正式 P1 Web + Electron 44 端到端回归脚本，`p0-contracts.spec.ts` 保留 DSH 底层契约守护测试并移除 P0 专属桩调用 |
+| `verify-p0-e2e.mjs` / `verify-p0-electron.mjs` | `scripts/` | **M7** 升级为正式 `verify-p1-multiplayer-e2e.mjs` 与 `verify-p1-electron.mjs` |
 
 ---
 
@@ -76,6 +78,7 @@ flowchart LR
 - **涉及文件**：
   - 新建 `scripts/setup-dev-tools.sh`（幂等安装/校验 `.tools/node`、`.tools/dsh@0.2.3-alpha.2`、`playwright-core`、可选 `.tools/electron@44`，校对版本与 `.dsh-commit`）
   - 更新 `vitest.config.ts`、`scripts/verify-p0-e2e.mjs`、`scripts/verify-p0-electron.mjs`（支持 `DSH_MODULES_DIR` / `ELECTRON_BIN` 环境变量覆盖，默认回退 `.tools/`）
+  - 重构 `tests/p0-contracts.spec.ts`（直接调用 `compat.ts`、`schema.ts` 与 `hub-worker`，解除对 P0 桩方法 `bindTestAgent` / `triggerWakeup` 的耦合，使 `T0` 在 M4 替换 `RoomManager` 时无需重写且永不中断）
   - 更新 `package.json`（增加 `test:e2e:web`、`test:e2e:electron`、`setup:tools` 脚本）与 `README.md` 开发指南
 - **准出标准（DoD）**：
   - 在已存在 `.tools/` 时运行 `./scripts/setup-dev-tools.sh` 1 秒内幂等通过；
@@ -114,11 +117,11 @@ flowchart LR
 - **前置依赖**：M1
 - **对应设计**：L1 §3.1–§3.4、§5.3、§6、§7.6–§7.7；L2 §2.3
 - **涉及文件（`packages/host/src/hub/`）**：
-  - `schema.ts`：保留完整 L1 DDL，补充结构化查询辅助与保留策略裁剪 SQL（`event_log` 保留 10,000、`command_receipts` 保留 5,000、已确认 `pending_wakes` 保留 7 天；在 `RoomHub.open` 时及之后每 1,000 次提交执行一次）。限速默认值 L1 §5.3 尚未给出，M2 开工前先在 L1 定稿（建议：每节点 20 条/秒、突发 60；每 Actor 5 条/秒、突发 20，可配置）
+  - `schema.ts`：保留完整 L1 DDL，补充结构化查询辅助与保留策略裁剪 SQL（`event_log` 保留 10,000、`command_receipts` 保留 5,000、已确认 `pending_wakes` 保留 7 天；在 `RoomHub.open` 时及之后每 1,000 次提交执行一次）
   - `auth.ts`：票据签发/扣减/过期/作废、待配对队列（单房间上限 5 个、180s 超时）、`authenticate`（`join` vs `resume`）、`decidePairing`、`kickNode`（吊销节点 + 轮换 `relayDoorToken`）
   - `tasks.ts`：L1 第六节完整 12 个 `TaskTransition` 状态机、`expectedRevision` CAS 冲突返回最新快照、DAG 环检测（DFS）、软删除依赖边检查、`ready` 派生计算、`writeScopes` 跨进行中任务重叠警告计算
   - `wakes.ts`：正文 `@handle` 解析（排除发送者自身、识别离线成员产出 `offlineMentions`）、任务动作唤醒生成、因果跳数 `hop = max(causeSeqs.hop) + 1` 计算与 `hop > max_agent_hops (6)` 熔断（置 `wake_suppressed = 1`，不额外占 `seq`）、`wake.ack` 批量确认
-  - `room-hub.ts`：`RoomHub.open`、单事务写规则（查 `command_receipts` 幂等 → 插 `event_log` 拿唯一 `seq` → 写业务表与 `pending_wakes` → 写 `command_receipts` → 触发 `onCommitted`）、只读查询（`baseline`、`eventsAfter`、`minRetainedSeq`、`openWakesFor`、`history.page`、`search.messages` 含 `>=3` 字 trigram 短语转义与 `<3` 字参数化 `LIKE`）、瞬态 `acceptEphemeral`、节点/Actor 级令牌桶限速
+  - `room-hub.ts`：`RoomHub.open`、单事务写规则（查 `command_receipts` 幂等 → 插 `event_log` 拿唯一 `seq` → 写业务表与 `pending_wakes` → 写 `command_receipts` → 触发 `onCommitted`）、只读查询（`baseline` 每频道默认取最近 50 条、`eventsAfter`、`minRetainedSeq`、`openWakesFor`、`history.page`、`search.messages` 含 `>=3` 字 trigram 短语转义与 `<3` 字参数化 `LIKE`）、瞬态 `acceptEphemeral`、节点/Actor 级令牌桶限速（L1 v6.3 §5.3：默认每节点 20 条/秒、突发 60；每 Actor 5 条/秒、突发 20）
 - **准出标准（DoD）**：
   - 纯内存/临时目录单元测试（`tests/room-hub.spec.ts`，无网络、毫秒级运行）100% 覆盖：
     1. **单指令单 `seq` 与幂等性**：重复 `(nodeId, reqId)` 重放返回完全相同回执且不重复落库；`replyToMessageId` 自动建串与根消息回复共用同一个 `seq` 下发 `{ message, thread }`；`hop = 7` 触发熔断时只写一条 `wake_suppressed = 1` 消息、不额外产生系统消息 `seq`；
@@ -138,10 +141,10 @@ flowchart LR
     - 全进程单 Worker 实例，维护 `Map<RoomId, HostedRoomSecurity>`，监听指定局域网/回环网卡（**严禁默认绑定 `0.0.0.0`**；未显式指定时选首个非内部 IPv4 或回退 `127.0.0.1`）；
     - Worker 内完成 WebSocket 升级、`hostHandshake`、入站 Zod 校验、按来源 IP 握手限速，只把已解密且合法的 `WorkerToMain` 消息发回主线程；构建配置强制打包进单文件 `lib/hub-worker.js`（外部导入仅允许 `node:*`）
   - `transport/ws-duplex.ts` + `transport/direct-transport.ts`：基于 `ws` 实现 `FrameDuplex` 与成员侧 `DirectTransport`（支持 `direct` 与 `tunnel` URL）
-  - `node/mirror-store.ts`：成员侧 `mirror.v1.sqlite`（写入 `BaselinePart` 全量覆盖快照、逐条幂等应用 `DomainEvent` 并原子推进 `lastAppliedSeq`、离线本地只读查询成员/消息/任务）
-  - `node/sync-session.ts`（主线程连接同步调度器）：严格按 L1 §5.1 实现 `Authenticated` → `SendingBaseline` / `CatchingUp` → `Live` 状态机；追平与加入 `Live` 广播集合在同一同步调用栈内原子完成（无 `await` 间隙，杜绝漏事件或重事件）；进入 `Live` 时先补发 `presence` 与 `agent.activity` 瞬态快照，再重发该节点所有未确认 `WakeView`
-  - `node/room-node.ts`：统一实现 `RoomNode` 接口——成员侧走网络 `Transport` + `MirrorStore` + 指数退避重连 + 序号连续性校验（跳号自动重连追赶）；队长自连走进程内回环直调 `RoomHub`；`sendActivity` 上报 `ClientEphemeralFrame`，Hub 校验 Actor 归属后经 `acceptEphemeral` 广播（M4 的“等待本机审批”实时显示依赖这一步）
-  - `storage/local-files.ts`（从 M4 提前）：原子读写 `identity.json`（本机 Ed25519 身份）、`rooms_registry.json`（固定的队长公钥、`relayDoorToken`）、`rooms/<roomId>/secrets.json`，目录 `0700`、文件 `0600`。`resume` 重连需要这些持久数据，所以必须在 M3 落地
+  - `node/mirror-store.ts`：成员侧 `mirror.v1.sqlite`（含 `mirror_meta(last_applied_seq)` + 9 张业务表 + `messages_fts`，不含 Hub 专用的 `invite_tickets` / `pending_wakes` / `command_receipts` / `event_log`；`index = 0` 快照块清空旧表，后续块追加合并，逐条幂等应用 `DomainEvent` 并原子推进 `lastAppliedSeq`；离线本地只读查询成员/消息/任务与全文搜索）
+  - `node/sync-session.ts`（主线程连接同步调度器）：严格按 L1 §5.1–§5.2 实现 `Authenticated` → `SendingBaseline`（单块序列化严格 `<= 128 KiB`，超限自动拆分为多个 chunk，确保绝不触碰 256 KiB 盲中继上限） / `CatchingUp` → `Live` 状态机；追平与加入 `Live` 广播集合在同一同步调用栈内原子完成（无 `await` 间隙，杜绝漏事件或重事件）；进入 `Live` 时先补发 `presence` 与 `agent.activity` 瞬态快照，再重发该节点所有未确认 `WakeView`
+  - `node/room-node.ts`：统一实现 `RoomNode` 接口——成员侧走网络 `Transport` + `MirrorStore` + 指数退避重连 + 序号连续性校验（跳号自动重连追赶）；队长自连走进程内回环直调 `RoomHub`；结合 `lastReadSeq` 计算 `unreadCount` / `mentionCount`；`sendActivity` 上报 `ClientEphemeralFrame`，Hub 校验 Actor 归属后经 `acceptEphemeral` 广播（M4 的“等待本机审批”实时显示依赖这一步）
+  - `storage/local-files.ts`（从 M4 提前）：原子读写 `identity.json`（本机 Ed25519 身份）、`rooms_registry.json`（固定的队长公钥、`relayDoorToken`、`lastReadSeq`）、`rooms/<roomId>/secrets.json`，目录 `0700`、文件 `0600`。`resume` 重连需要这些持久数据，所以必须在 M3 落地
   - **测试装配**：M3 尚无 `RoomManager`，集成测试直接用 `RoomHub.open` + `HubWorkerSupervisor` + `RoomNode` 组装队长与成员
 - **准出标准（DoD）**：
   - **打包纯净度断言**：构建后扫描 `packages/host/lib/hub-worker.js` 顶层 `import` 仍只含 `node:*`；
@@ -163,7 +166,7 @@ flowchart LR
   - `bridge/tools.ts`：在专用 Session 的 `agent.ctx` 闭包内注册 **7 个 P1 房间工具**（`room_list_members`、`room_read_messages`、`room_send_message`、`room_task_create`、`room_task_list`、`room_task_get`、`room_task_update`），严格对齐 L2 §3.1–§3.3 的参数 Schema、Handle ↔ `ActorId` 转换、读工具 `isConcurrencySafe: () => true` + 离线读镜像库加 `room is offline; results may be stale` 提示、写工具离线立即报错不排队、自动携带本轮 `causeSeqs`
   - `bridge/agent-bridge.ts`：
     - 按 `(roomId, actorId)` 分配全局唯一预留 `SessionId`，检测 `sharedWorkspace` 重叠标记；
-    - **空会话防劫持**（L2 v3.2 §2.7）：主人点“打开会话”时会话还没开始第 1 轮，仍是 `blank`，此时先不挂到工作区（DSH 只复用工作区成员里的空会话），监听首个 `turn/start` 后再 `workspace.attachSession`；由唤醒创建的会话立即开始第 1 轮，照常挂载；
+    - **空会话防劫持**（L2 v3.3 §2.7）：主人点“打开会话”时前端先发 `registry.ensure_agent_session` 让 Host 惰性落盘预留 Session；若此时会话尚未开始第 1 轮（仍是 `blank`），先不挂到工作区（DSH 只复用工作区成员里的空会话），监听首个 `turn/start` 后再 `workspace.attachSession`；由唤醒创建的会话立即开始第 1 轮，照常挂载；
     - 全局 `agent/created` 钩子命中绑定时安装：7 个房间工具、`room:policy` + `room:identity`、`disableLocalTeam`、`installToolGuard`（动态读取该 Agent 当前 `in_progress` 任务的 `writeScopes`）、`observeTurnCausesAndUsage`；每次房间工具调用前二次复查 `workspace-write` + `ask` 未被篡改；
     - 唤醒投递管线：`wakeId` 最近 1,000 条 LRU 去重 → 按 `(threadId ?? channelId)` 2 秒窗口合并多条唤醒 → UTC 自然日 `dailyTokenLimit` 预算检查（超限不唤醒、回 `wake.ack` 并上报 `budget_paused`）→ `ensureRoomSession` 惰性创建或恢复专用 Session → 运行中 `steer` / 空闲 `followup` → `sessions.flush` 后发送 `wake.ack`
   - `node/room-manager.ts` + `entry/slash-command.ts` + 重写 `index.ts`：
@@ -208,7 +211,7 @@ flowchart LR
 
 - **前置依赖**：M6a 依赖 M4；M6b 依赖 M6a（中继模式的界面入口在 M5b 合入后才可端到端点通，但不阻塞 M6 开发）
 - **拆分**：M6a = `BrowserChannel`、`ClientRoomModel`、`RoomRail`、`EmptyState`、`RoomSidebar`、`RoomHeader`、`ChannelView`、`ThreadPane`、开房 / 加入 / 邀请 / 配对四个对话框；M6b = `TaskBoard`、`MemberPanel`、`BindAgentDialog`、“打开会话”跳转、`bin/cli.js`
-- **导航依赖**：“打开会话”通过 `ctx.inject(['uiWorkspace'], ...)` 调用 `uiWorkspace.openSession(sessionId)`（核实：`client/ui-workspace/src/client/navigation.ts:47, 201`），作为可选依赖，缺失时隐藏按钮
+- **导航依赖**：“打开会话”先发 `registry.ensure_agent_session` 等待 Host 确认 `sessionId` 已落盘，再通过 `ctx.inject(['uiWorkspace'], ...)` 调用 `uiWorkspace.openSession(sessionId)`（核实：`client/ui-workspace/src/client/navigation.ts:47, 201`；`packages/client-ui/package.json` 的 `dsh.client.inject` 同步补入 `@deepseek-ai/dsh-client-ui-workspace`），缺失时隐藏按钮
 - **对应设计**：L1 §5.4、§8；L2 §1.1、§2.10、§4.1–§4.3
 - **涉及文件**：
   - `packages/host/src/entry/browser-channel.ts`：
@@ -235,7 +238,7 @@ flowchart LR
 
 ### M7：P0 桩全面清退与跨网双实例多人类多 Agent 端到端验收（`feat/p1-m7-e2e-acceptance`）
 
-- **前置依赖**：M1–M6 全部合入
+- **前置依赖**：M0–M6b（含 M5a / M5b）全部合入
 - **对应设计**：L0 第八节 P1 验收标准；L2 §5.4 第 7 步
 - **涉及文件**：
   - 清理 `packages/protocol`、`packages/host`、`packages/client-ui` 中所有 `P0*` 临时帧类型与旧辅助代码；
@@ -270,4 +273,4 @@ flowchart LR
 | **T0 契约守护** | `tests/p0-contracts.spec.ts` | ~1.5s | 锁死 DSH 底层接缝（Cordis 注入、Session 恢复、审批钩子、`wait_agent` 唤醒、命令脱敏），第一时间捕获 DSH 升级破坏 | 每次提交必跑（`pnpm test`） |
 | **T1 纯单元对拍** | `tests/protocol-*.spec.ts`、`tests/room-hub.spec.ts` | ~1s | 邀请串、X25519/Ed25519/AES-GCM 握手与攻击向量、SQLite 事务幂等、12 动作任务状态机、CAS 与环检测、唤醒计算与 FTS 搜索 | 每次提交必跑（`pnpm test`） |
 | **T2 多线程/多实例联调** | `tests/direct-sync.spec.ts`、`tests/agent-bridge-*.spec.ts`、`tests/blind-relay.spec.ts` | ~3–5s | 真实 `hub-worker` 线程、本机双节点直连与盲中继重连追赶、快照回退、踢人换门令牌、Scripted LLM 多 Agent 跨节点协同与防环 | 每次提交必跑（`pnpm test`） |
-| **T3 真机端到端验收** | `scripts/verify-p1-multiplayer-e2e.mjs`、`scripts/verify-p0-electron.mjs` | ~15–25s | 真实 `dsh` 进程 + Headless Chrome + Electron 44 渲染、Cookie/Owner 鉴权、双独立 `DSH_HOME` 跨中继全链路验收 | M6a / M6b / M7 准出与发版前必跑 |
+| **T3 真机端到端验收** | `scripts/verify-p1-multiplayer-e2e.mjs`、`scripts/verify-p1-electron.mjs` | ~15–25s | 真实 `dsh` 进程 + Headless Chrome + Electron 44 渲染、Cookie/Owner 鉴权、双独立 `DSH_HOME` 跨中继全链路验收 | M6a / M6b / M7 准出与发版前必跑 |

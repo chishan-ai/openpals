@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L2 设计（v3.2）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.3）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **v3.3 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.3](L1-domain-and-protocol.md)。`RoomManager` 补齐 `ensureAgentSession`（供前端“打开会话”在跳转前触发惰性建会话）与 `markRoomRead`（推进本地已读游标清零未读角标）。
+>
 > **v3.2 说明**：补充空会话防劫持（2.7）：主人在首轮开始前打开房间会话时，先不挂到工作区，首个 `turn/start` 后再挂载。
 >
 > **v3.1 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.2](L1-domain-and-protocol.md)。v2 合入 [06 评审](../reviews/06-L2-review.md)；v3 合入 [07 第二轮复核](../reviews/07-L2-second-review.md)；**v3.1 合入 [08 P0 技术验证实测结论](../reviews/08-P0-report.md)**：修正 Cordis 4 `static inject` 依赖声明语法（移除非法的 `{ required, optional }` 与内置属性 `'logger'`，可选服务改用 `ctx.inject` / `ctx.get`）、修复 `disableLocalTeam` 与 `TeamService`（`defaultEnabled: true`）在 `agent/created` 上的初始化顺序竞态并显式 `restrict({ deny })` 屏蔽 `team_task_*`、对齐 DSH `schedule` 插件采用预留 `sessionId` + 首次唤醒/打开时惰性建会话（规避 `blank: true` 空会话在侧栏隐藏及被“新建会话”复用的机制）、补充自定义 Web Profile 初始化命令与客户端 `ConnectionHandle` 类型窄化说明。TypeScript 签名是契约，改动公开签名需同步更新本文档。所有 DSH 接口均已在 [`4b399c3`](../../.dsh-commit) 源码与 `0.2.3-alpha.2` 真机运行态核实。
@@ -124,6 +126,10 @@ interface RoomManager {
   /** 绑定本机 Agent 到房间：注册 Actor + 预留稳定专用 SessionId（首次收到唤醒或主人从房间侧栏点“打开会话”时惰性建会话） */
   bindAgent(req: BindAgentRequest): Promise<LocalAgentBinding>
   unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void>
+  /** 前端点击“打开会话”时调用：若预留 Session 尚未落盘则立即惰性创建（blank 期间暂不挂工作区），返回可被 uiWorkspace.openSession 打开的 SessionId */
+  ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<{ sessionId: SessionId }>
+  /** 推进本机在该房间的已读游标 lastReadSeq，重算并广播 unreadCount / mentionCount */
+  markRoomRead(roomId: RoomId, upToSeq: number): void
 
   /** 以本机某个 Actor（人类或本机 Agent）身份执行房间指令 */
   command(roomId: RoomId, actorId: ActorId, action: CommandAction): Promise<CommandResultFrame>
