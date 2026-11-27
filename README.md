@@ -21,6 +21,17 @@ dsh-multiplayer/
 └── deepseek-harness/     Local DSH source for reference and testing (git-ignored)
 ```
 
+## Development & testing
+
+Provision the local verification toolchain (`.tools/`, git-ignored) and run checks:
+
+```sh
+./scripts/setup-dev-tools.sh
+PATH="$PWD/.tools/node/bin:$PATH" pnpm run build
+PATH="$PWD/.tools/node/bin:$PATH" pnpm run typecheck
+PATH="$PWD/.tools/node/bin:$PATH" pnpm test
+```
+
 ## Local DeepSeek Harness checkout
 
 The DSH source is not committed. To create or update it at the pinned commit:

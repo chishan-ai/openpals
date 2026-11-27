@@ -34,7 +34,8 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ApprovalService, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
-import MultiplayerHostService, { ensureRoomSession, isOwnerPeer, verifyHubSchema } from '../packages/host/lib/index.js'
+import { ensureRoomSession, isOwnerPeer, verifyHubSchema } from '../packages/host/lib/index.js'
+import { ContractHarnessService } from './helpers/contract-harness-plugin.js'
 
 type StepResponder = (req: GenerateOptions, callIndex: number) => StreamChunk[] | Promise<StreamChunk[]>
 
@@ -266,7 +267,7 @@ async function createFullHarness(opts: {
     },
   }))
 
-  await ctx.plugin(MultiplayerHostService, { dataDir: mpDataDir })
+  await ctx.plugin(ContractHarnessService, { dataDir: mpDataDir })
 
   return {
     ctx,
@@ -344,7 +345,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
 
     // Boot #1: create bound session
     const boot1 = await createFullHarness({ rootDir: sharedRoot })
-    const binding = await boot1.ctx.multiplayer.bindTestAgent({
+    const binding = await boot1.ctx.contractHost.bindTestAgent({
       workspacePath: boot1.repoDir,
       handle: 'test-agent',
     })
@@ -359,7 +360,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
 
     // Boot #2 — Path (a): Resumed by plugin wakeup (`triggerWakeup` -> `resumeRoomSession`)
     const boot2 = await createFullHarness({ rootDir: sharedRoot })
-    await boot2.ctx.multiplayer.triggerWakeup({
+    await boot2.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'followup',
       text: 'Hello after restart path A',
@@ -453,14 +454,14 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
       })
     })
 
-    const binding = await h.ctx.multiplayer.bindTestAgent({
+    const binding = await h.ctx.contractHost.bindTestAgent({
       workspacePath: h.repoDir,
       handle: 'b1-api',
     })
     const agent = h.ctx.agents.get(brandString<SessionId>(binding.sessionId))!
 
     // 1. Idle wakeup -> `followup` with coalesced triggerSeqs [101, 102]
-    const mode1 = await h.ctx.multiplayer.triggerWakeup({
+    const mode1 = await h.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'followup',
       text: 'Initial request',
@@ -471,7 +472,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     // 2. Wait until `read` is actively running, then deliver mid-turn wakeup -> `steer` with [103]!
     await readStarted.promise
     expect(agent.status).toBe('running')
-    const mode2 = await h.ctx.multiplayer.triggerWakeup({
+    const mode2 = await h.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'followup', // `deliverToAgent` auto-selects `steer` because `agent.status === 'running'`!
       text: 'Mid-turn addendum',
@@ -491,7 +492,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
       }
       return next()
     })
-    await h.ctx.multiplayer.triggerWakeup({
+    await h.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'followup',
       text: 'Ask teammate and wait',
@@ -501,7 +502,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     offWait()
 
     const wakeStart = Date.now()
-    await h.ctx.multiplayer.triggerWakeup({
+    await h.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'steer',
       text: 'Teammate replied!',
@@ -526,7 +527,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     // - Turn 1: idle `followup` [101, 102] + mid-turn `steer` [103] merged -> [101, 102, 103]
     // - Turn 2: new turn reset + `wait_agent` wakeup `steer` [202] merged -> [201, 202]
     // - Turn 3: direct human message (`source.kind = 'user'`) -> [] (`hop = 0`)
-    const sent = h.ctx.multiplayer.sentMessages.filter(m => m.sessionId === binding.sessionId)
+    const sent = h.ctx.contractHost.sentMessages.filter(m => m.sessionId === binding.sessionId)
     expect(sent).toHaveLength(3)
     expect(sent[0]?.message).toBe('Combined reply')
     expect([...(sent[0]?.causeSeqs ?? [])].sort((a, b) => a - b)).toEqual([101, 102, 103])
@@ -536,18 +537,18 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     expect(sent[2]?.causeSeqs).toEqual([])
 
     // Also verify `tokenUsageBySession` accumulated `assistant/message` usage!
-    expect(h.ctx.multiplayer.tokenUsageBySession.get(binding.sessionId)).toBeGreaterThan(0)
+    expect(h.ctx.contractHost.tokenUsageBySession.get(binding.sessionId)).toBeGreaterThan(0)
     // After human Turn 3, `currentCauses` must be empty `[]`!
-    expect(h.ctx.multiplayer.getCurrentCausesFor(binding.sessionId)).toEqual([])
+    expect(h.ctx.contractHost.getCurrentCausesFor(binding.sessionId)).toEqual([])
   })
 
   it('V7: scopes room_send_message to room session only, orders room:policy (610) & room:identity (125, required), and restricts resident agent tools', async () => {
     const h = await createFullHarness()
-    const memberBind = await h.ctx.multiplayer.bindTestAgent({
+    const memberBind = await h.ctx.contractHost.bindTestAgent({
       workspacePath: h.repoDir,
       handle: 'a1-fe',
     })
-    const residentBind = await h.ctx.multiplayer.bindTestAgent({
+    const residentBind = await h.ctx.contractHost.bindTestAgent({
       workspacePath: h.repoDir,
       handle: 'room-pm',
       resident: true,
@@ -649,7 +650,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
       return nextApprovalOutcome
     })
 
-    const binding = await h.ctx.multiplayer.bindTestAgent({
+    const binding = await h.ctx.contractHost.bindTestAgent({
       workspacePath: h.repoDir,
       handle: 'sec-agent',
       writeScopes: ['allowed/'],
@@ -662,17 +663,17 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     expect(initEvents.some(e => e.type === 'approval/policy' && e.data.policy === 'ask')).toBe(true)
 
     // Case 1: In-scope `write` (`allowed/ok.ts`) -> 0 approval prompts!
-    await h.ctx.multiplayer.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'write allowed' })
+    await h.ctx.contractHost.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'write allowed' })
     await waitForIdle(h.ctx, agent)
     expect(approvalCalls).toEqual([])
 
     // Case 2: `bash` approved -> `waiting_local_approval:bash` -> `running_tool:bash` -> `thinking` -> `idle`
-    h.ctx.multiplayer.activities.length = 0
+    h.ctx.contractHost.activities.length = 0
     nextApprovalOutcome = 'allowed-once'
-    await h.ctx.multiplayer.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'run bash' })
+    await h.ctx.contractHost.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'run bash' })
     await waitForIdle(h.ctx, agent)
     expect(approvalCalls).toEqual(['bash'])
-    const actAllow = [...h.ctx.multiplayer.activities]
+    const actAllow = [...h.ctx.contractHost.activities]
     const idxWait = actAllow.indexOf('waiting_local_approval:bash')
     const idxRun = actAllow.indexOf('running_tool:bash')
     expect(idxWait).toBeGreaterThanOrEqual(0)
@@ -680,11 +681,11 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     expect(actAllow.at(-1)).toBe('idle')
 
     // Case 3: `bash` rejected -> `waiting_local_approval:bash` -> skips `running_tool:bash` -> `thinking` -> `idle`
-    h.ctx.multiplayer.activities.length = 0
+    h.ctx.contractHost.activities.length = 0
     nextApprovalOutcome = 'rejected'
-    await h.ctx.multiplayer.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'run dangerous bash' })
+    await h.ctx.contractHost.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'run dangerous bash' })
     await waitForIdle(h.ctx, agent)
-    const actReject = [...h.ctx.multiplayer.activities]
+    const actReject = [...h.ctx.contractHost.activities]
     expect(actReject).toContain('waiting_local_approval:bash')
     expect(actReject).not.toContain('running_tool:bash')
     expect(actReject.indexOf('thinking', actReject.indexOf('waiting_local_approval:bash'))).toBeGreaterThan(
@@ -707,18 +708,18 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
         slowParallelResolve2 = r
       })
     })
-    h.ctx.multiplayer.activities.length = 0
-    void h.ctx.multiplayer.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'parallel reads' })
+    h.ctx.contractHost.activities.length = 0
+    void h.ctx.contractHost.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'parallel reads' })
     await bothEntered.promise
-    const beforeFirstDoneLen = h.ctx.multiplayer.activities.length
+    const beforeFirstDoneLen = h.ctx.contractHost.activities.length
     slowParallelResolve1?.()
     await new Promise(r => setTimeout(r, 50))
     // While 2nd read is still running, NO premature 'thinking' should have been emitted!
-    expect(h.ctx.multiplayer.activities.slice(beforeFirstDoneLen)).not.toContain('thinking')
+    expect(h.ctx.contractHost.activities.slice(beforeFirstDoneLen)).not.toContain('thinking')
     h.setSlowReadBarrier(undefined)
     slowParallelResolve2?.()
     await waitForIdle(h.ctx, agent)
-    expect(h.ctx.multiplayer.activities.at(-1)).toBe('idle')
+    expect(h.ctx.contractHost.activities.at(-1)).toBe('idle')
 
     // Case 5: Out-of-scope `write`, `../` traversal, and symlink pointing outside workspace must ALL trigger approval!
     mkdirSync(join(h.repoDir, 'allowed'), { recursive: true })
@@ -727,26 +728,26 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     symlinkSync(outsideTarget, join(h.repoDir, 'allowed', 'link-out.ts'))
 
     approvalCalls.length = 0
-    h.ctx.multiplayer.activities.length = 0
+    h.ctx.contractHost.activities.length = 0
     nextApprovalOutcome = 'rejected'
-    await h.ctx.multiplayer.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'write outside scopes' })
+    await h.ctx.contractHost.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'write outside scopes' })
     await waitForIdle(h.ctx, agent)
     expect(approvalCalls).toEqual(['write', 'write', 'write'])
-    expect(h.ctx.multiplayer.activities.filter(a => a === 'waiting_local_approval:write')).toHaveLength(3)
-    expect(h.ctx.multiplayer.activities).not.toContain('running_tool:write')
-    expect(h.ctx.multiplayer.activities.at(-1)).toBe('idle')
+    expect(h.ctx.contractHost.activities.filter(a => a === 'waiting_local_approval:write')).toHaveLength(3)
+    expect(h.ctx.contractHost.activities).not.toContain('running_tool:write')
+    expect(h.ctx.contractHost.activities.at(-1)).toBe('idle')
   })
 
   it('V9: persists & validates room-message (relay) and room-notice (notice) logs, and strips #psk from /room join logs', async () => {
     const h = await createFullHarness()
-    const binding = await h.ctx.multiplayer.bindTestAgent({
+    const binding = await h.ctx.contractHost.bindTestAgent({
       workspacePath: h.repoDir,
       handle: 'log-agent',
     })
     const sessionId = brandString<SessionId>(binding.sessionId)
     const agent = h.ctx.agents.get(sessionId)!
 
-    await h.ctx.multiplayer.triggerWakeup({
+    await h.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'followup',
       text: 'Relay message check </room-message> injection attempt',
@@ -754,7 +755,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     })
     await waitForIdle(h.ctx, agent)
 
-    await h.ctx.multiplayer.triggerWakeup({
+    await h.ctx.contractHost.triggerWakeup({
       sessionId: binding.sessionId,
       mode: 'notice',
       text: 'Task task-7 assigned to @log-agent',
