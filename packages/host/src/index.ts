@@ -39,6 +39,11 @@ import type { WorkerOutbound } from './hub-worker/worker-entry.js'
 
 export * from './compat.js'
 export * from './hub/schema.js'
+export * from './hub/rate-limit.js'
+export * from './hub/auth.js'
+export * from './hub/tasks.js'
+export * from './hub/wakes.js'
+export * from './hub/room-hub.js'
 
 export const name = 'multiplayer-host'
 
