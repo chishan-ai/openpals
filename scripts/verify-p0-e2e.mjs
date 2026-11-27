@@ -8,19 +8,25 @@
  *   `room-notice` (`notice`) render cleanly inside DSH's real `ui-conversation` transcript view.
  */
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import WebSocket from 'ws'
 
 const rootDir = resolve(import.meta.dirname, '..')
-const requireFromTools = createRequire(join(rootDir, '.tools/dsh/package.json'))
+const dshModulesDir = process.env.DSH_MODULES_DIR ?? join(rootDir, '.tools/dsh/node_modules')
+if (!existsSync(dshModulesDir)) {
+  console.error(`Missing DSH runtime modules at ${dshModulesDir}. Run ./scripts/setup-dev-tools.sh first.`)
+  process.exit(1)
+}
+const requireFromTools = createRequire(join(dshModulesDir, '@deepseek-ai/dsh/package.json'))
 const { chromium } = requireFromTools('playwright-core')
 
-const dshBin = join(rootDir, '.tools/dsh/node_modules/.bin/dsh')
-const nodeBinDir = join(rootDir, '.tools/node/bin')
-const chromePath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const dshBin = process.env.DSH_BIN ?? join(dshModulesDir, '.bin/dsh')
+const nodeBinDir = process.env.NODE_BIN_DIR ?? join(rootDir, '.tools/node/bin')
+const pathPrefix = existsSync(nodeBinDir) ? `${nodeBinDir}:` : ''
+const chromePath = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 
 const tempRoot = mkdtempSync(join(tmpdir(), 'dsh-mp-p0-e2e-'))
 const dshHome = join(tempRoot, 'dsh-home')
@@ -32,7 +38,7 @@ function runSyncStep(args, extraEnv = {}) {
       cwd: rootDir,
       env: {
         ...process.env,
-        PATH: `${nodeBinDir}:${process.env.PATH ?? ''}`,
+        PATH: `${pathPrefix}${process.env.PATH ?? ''}`,
         DSH_HOME: dshHome,
         all_proxy: '',
         ALL_PROXY: '',
@@ -71,7 +77,7 @@ async function main() {
       cwd: rootDir,
       env: {
         ...process.env,
-        PATH: `${nodeBinDir}:${process.env.PATH ?? ''}`,
+        PATH: `${pathPrefix}${process.env.PATH ?? ''}`,
         DSH_HOME: dshHome,
         DSH_ROOM_HOST: 'p0-room',
         all_proxy: '',

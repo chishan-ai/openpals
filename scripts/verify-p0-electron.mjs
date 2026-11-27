@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -12,9 +12,16 @@ import { join, resolve } from 'node:path'
  * - Verifies `node:sqlite` L1 schema + Chinese trigram FTS5 + single-file `hub-worker.js` inside Electron's Node runtime.
  */
 const rootDir = resolve(import.meta.dirname, '..')
-const electronBin = join(rootDir, '.tools/electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')
-const dshBin = join(rootDir, '.tools/dsh/node_modules/.bin/dsh')
-const nodeBinDir = join(rootDir, '.tools/node/bin')
+const dshModulesDir = process.env.DSH_MODULES_DIR ?? join(rootDir, '.tools/dsh/node_modules')
+const electronBin = process.env.ELECTRON_BIN
+  ?? join(rootDir, '.tools/electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron')
+const dshBin = process.env.DSH_BIN ?? join(dshModulesDir, '.bin/dsh')
+const nodeBinDir = process.env.NODE_BIN_DIR ?? join(rootDir, '.tools/node/bin')
+const pathPrefix = existsSync(nodeBinDir) ? `${nodeBinDir}:` : ''
+if (!existsSync(dshBin) || !existsSync(electronBin)) {
+  console.error('Missing DSH or Electron binary. Run `./scripts/setup-dev-tools.sh --with-electron` first.')
+  process.exit(1)
+}
 
 const tempRoot = mkdtempSync(join(tmpdir(), 'dsh-mp-electron-p0-'))
 const dshHome = join(tempRoot, 'dsh-home')
@@ -24,7 +31,7 @@ function runDshSync(args) {
   return new Promise((res, rej) => {
     const c = spawn(dshBin, args, {
       cwd: rootDir,
-      env: { ...process.env, PATH: `${nodeBinDir}:${process.env.PATH ?? ''}`, DSH_HOME: dshHome, all_proxy: '', ALL_PROXY: '' },
+      env: { ...process.env, PATH: `${pathPrefix}${process.env.PATH ?? ''}`, DSH_HOME: dshHome, all_proxy: '', ALL_PROXY: '' },
     })
     let out = ''
     c.stdout.on('data', d => (out += d))
@@ -43,7 +50,7 @@ async function main() {
       cwd: rootDir,
       env: {
         ...process.env,
-        PATH: `${nodeBinDir}:${process.env.PATH ?? ''}`,
+        PATH: `${pathPrefix}${process.env.PATH ?? ''}`,
         DSH_HOME: dshHome,
         all_proxy: '',
         ALL_PROXY: '',

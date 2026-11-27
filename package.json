@@ -8,9 +8,12 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
+    "setup:tools": "bash ./scripts/setup-dev-tools.sh",
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e:web": "node ./scripts/verify-p0-e2e.mjs",
+    "test:e2e:electron": "node ./scripts/verify-p0-electron.mjs"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
