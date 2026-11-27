@@ -19,6 +19,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 export { defineTool }
+export type { Agent, SessionId, UserMessage }
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { ChannelId, Handle, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
 
@@ -167,6 +168,26 @@ export async function disableLocalTeam(ctx: Context, agent: Agent): Promise<void
   const teams = ctx.get('agentTeams')
   if (teams !== undefined) {
     await teams.setEnabled(agent, false)
+  }
+}
+
+/**
+ * Ensure `agentTeams.setEnabled(agent, false)` also runs AFTER `TeamService`'s own `agent/created` hook.
+ */
+export function disableLocalTeamOnBoundAgents(
+  ctx: Context,
+  isBoundSessionId: (sessionId: string) => boolean,
+): () => void {
+  const fork = ctx.inject(['agentTeams'], (teamCtx) => {
+    const offTeam = teamCtx.on('agent/created', async ({ agent }) => {
+      if (isBoundSessionId(String(agent.id))) {
+        await teamCtx.agentTeams.setEnabled(agent, false)
+      }
+    })
+    teamCtx.effect(() => offTeam)
+  })
+  return () => {
+    fork.dispose()
   }
 }
 
@@ -359,6 +380,41 @@ export function onRoomAgentCreated(
   })
 }
 
+const pendingDeferredAttach = new WeakMap<Context, Set<string>>()
+
+function attachWorkspaceDeferredOrNow(
+  ctx: Context,
+  workspace: { attachSession(id: SessionId): Promise<void> },
+  session: Session,
+  sessionId: SessionId,
+  deferWorkspaceAttach?: boolean,
+): Promise<void> | void {
+  const hasStartedTurn = session.snapshotEvents().some(e => e.type === 'turn/start')
+  if (deferWorkspaceAttach && !hasStartedTurn) {
+    let set = pendingDeferredAttach.get(ctx)
+    if (!set) {
+      set = new Set<string>()
+      pendingDeferredAttach.set(ctx, set)
+    }
+    const key = String(sessionId)
+    if (set.has(key)) return
+    set.add(key)
+    const offTurn = ctx.on('session/event', (evSession, event) => {
+      if (evSession.id === sessionId && event.type === 'turn/start') {
+        set?.delete(key)
+        offTurn()
+        void workspace.attachSession(sessionId)
+      }
+    })
+    ctx.effect(() => () => {
+      set?.delete(key)
+      offTurn()
+    })
+    return
+  }
+  return workspace.attachSession(sessionId)
+}
+
 export async function createRoomSession(
   ctx: Context,
   opts: {
@@ -394,18 +450,7 @@ export async function createRoomSession(
     },
   })
 
-  const hasStartedTurn = handle.agent.session.snapshotEvents().some(e => e.type === 'turn/start')
-  if (opts.deferWorkspaceAttach && !hasStartedTurn) {
-    const offTurn = ctx.on('session/event', (session, event) => {
-      if (session.id === sessionId && event.type === 'turn/start') {
-        offTurn()
-        void workspace.attachSession(sessionId)
-      }
-    })
-    ctx.effect(() => offTurn)
-  } else {
-    await workspace.attachSession(sessionId)
-  }
+  await attachWorkspaceDeferredOrNow(ctx, workspace, handle.agent.session, sessionId, opts.deferWorkspaceAttach)
 
   if (opts.resident) {
     lockResidentPermissions(handle.agent.session)
@@ -453,6 +498,8 @@ export async function ensureRoomSession(
 ): Promise<{ agent: Agent; handle?: AgentHandle; created: boolean }> {
   try {
     const resumed = await resumeRoomSession(ctx, opts.sessionId, opts.agentPreset)
+    const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
+    await attachWorkspaceDeferredOrNow(ctx, workspace, resumed.agent.session, opts.sessionId, opts.deferWorkspaceAttach)
     return { ...resumed, created: false }
   } catch (err) {
     if (!(err instanceof Error) || err.name !== 'SessionPersistenceNotFoundError') throw err
