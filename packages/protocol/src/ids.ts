@@ -109,3 +109,25 @@ export function formatTaskId(num: number): TaskId {
 }
 
 export const DEFAULT_GENERAL_CHANNEL_ID = 'ch_general' as ChannelId
+
+/**
+ * Extract unique `@handle` mentions from Markdown text while ignoring fenced/inline code blocks
+ * and email local-parts (e.g. `dev@company.com`), optionally excluding `excludeHandle` (L1 §7.6).
+ */
+export function extractMentions(bodyMd: string, excludeHandle?: string): Handle[] {
+  const withoutFences = bodyMd
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/~~~[\s\S]*?~~~/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ')
+  const seen = new Set<string>()
+  const out: Handle[] = []
+  const re = /(?:^|[^a-zA-Z0-9._+-])@([a-z0-9][a-z0-9-]{1,31})(?![a-z0-9-])/g
+  for (const m of withoutFences.matchAll(re)) {
+    const handle = m[1]
+    if (handle !== undefined && handle !== excludeHandle && !seen.has(handle)) {
+      seen.add(handle)
+      out.push(handle as Handle)
+    }
+  }
+  return out
+}

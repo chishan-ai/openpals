@@ -264,7 +264,7 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     expect(hostPongs).toEqual([12345])
     offPong()
 
-    // Approve pairing AND immediately send an early post-auth frame (`sync.catchup_done`) before client attaches `onFrame`!
+    // Approve pairing AND immediately send a 200-frame post-auth catchup burst BEFORE client attaches `onFrame`!
     const memberActor = makeSampleActor(member.nodeId, 'Bob')
     hostSide.channel.send({
       kind: 'auth.accepted',
@@ -273,25 +273,27 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
       actor: memberActor,
       relayDoorToken: doorToken,
     })
-    hostSide.channel.send({ kind: 'sync.catchup_done', headSeq: 0 })
+    for (let b = 0; b < 200; b++) {
+      hostSide.channel.send({ kind: 'sync.catchup_burst', idx: b })
+    }
 
     const clientSide = await clientTask
     expect(clientSide.sas).toBe(hostSide.sas)
     expect(clientSide.accepted.relayDoorToken).toBe(doorToken)
     expect(clientSide.captainPublicKeyRaw).toEqual(captain.publicKeyRaw)
 
-    // Verify 1,000 frames in each direction (plus the early-queued `sync.catchup_done`!) arrive intact and ordered
+    // Verify 1,000 frames in each direction (plus all 200 early-queued burst frames!) arrive intact and ordered
     const hostReceived: number[] = []
     const clientReceived: unknown[] = []
     const allDone = Promise.withResolvers<void>()
 
     hostSide.channel.onFrame((f) => {
       hostReceived.push((f as { seq: number }).seq)
-      if (hostReceived.length === 1000 && clientReceived.length === 1001) allDone.resolve()
+      if (hostReceived.length === 1000 && clientReceived.length === 1200) allDone.resolve()
     })
     clientSide.channel.onFrame((f) => {
       clientReceived.push(f)
-      if (hostReceived.length === 1000 && clientReceived.length === 1001) allDone.resolve()
+      if (hostReceived.length === 1000 && clientReceived.length === 1200) allDone.resolve()
     })
 
     for (let i = 0; i < 1000; i++) {
@@ -300,10 +302,11 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     }
     await allDone.promise
 
-    expect(clientReceived[0]).toEqual({ kind: 'sync.catchup_done', headSeq: 0 })
+    expect(clientReceived[0]).toEqual({ kind: 'sync.catchup_burst', idx: 0 })
+    expect(clientReceived[199]).toEqual({ kind: 'sync.catchup_burst', idx: 199 })
     expect(hostReceived[0]).toBe(0)
     expect(hostReceived[999]).toBe(999)
-    expect((clientReceived[1000] as { seq: number }).seq).toBe(999)
+    expect((clientReceived[1199] as { seq: number }).seq).toBe(999)
   })
 
   it('completes resume handshake using pinned captain Ed25519 public key without PSK', async () => {

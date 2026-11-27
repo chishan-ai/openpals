@@ -19,6 +19,7 @@ import {
   createThreadId,
   decodeRelayDataFrame,
   encodeRelayDataFrame,
+  extractMentions,
   formatInviteUri,
   formatTaskId,
   parseInviteUri,
@@ -139,8 +140,21 @@ describe('M1 Protocol: Browser Purity, Branded IDs, Schemas, and Invite Codec', 
     expect(() => parseInviteUri(`dshm://user:pass@127.0.0.1:3090/${roomId}?m=direct&t=tk12&h=${fp}#${bytesToBase64Url(psk)}`)).toThrow(InvalidInviteError)
     expect(() => parseInviteUri(`dshm://127.0.0.1:3090/${roomId}?m=unknown&t=tk12&h=${fp}#${bytesToBase64Url(psk)}`)).toThrow(InvalidInviteError)
     expect(() => parseInviteUri(`dshm://127.0.0.1:3090/${roomId}?m=direct&t=tk12&h=xyz#${bytesToBase64Url(psk)}`)).toThrow(InvalidInviteError)
-    // Duplicate security query parameter pollution rejected
+    // Duplicate security query parameter pollution & port 0 rejected
     expect(() => parseInviteUri(`dshm://127.0.0.1:3090/${roomId}?m=direct&t=tk12&t=evil&h=${fp}#${bytesToBase64Url(psk)}`)).toThrow(InvalidInviteError)
+    expect(() => parseInviteUri(`dshm://127.0.0.1:0/${roomId}?m=direct&t=tk12&h=${fp}#${bytesToBase64Url(psk)}`)).toThrow(InvalidInviteError)
+  })
+
+  it('extracts @handle mentions while ignoring code blocks, emails, duplicates, and self-mentions', () => {
+    const md = [
+      '请 @b1-api 和 @a2-qa 看一下（抄送 @b1-api），联系 dev@company.com。',
+      '行内 `@fake-inline` 不唤醒，代码块也不唤醒：',
+      '```ts',
+      '// @fake-block',
+      '```',
+      '(@alice 自己发的不算)',
+    ].join('\n')
+    expect(extractMentions(md, 'alice')).toEqual(['b1-api', 'a2-qa'])
   })
 
   it('validates DomainEvents, TaskTransitions, BrowserUpstream/Downstream frames, and Relay binary frames', () => {

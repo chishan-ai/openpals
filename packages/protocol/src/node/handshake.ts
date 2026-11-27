@@ -41,6 +41,8 @@ import { computeSasCode, constantTimeEqualBytes } from './tokens.js'
 
 const ZERO_32 = Buffer.alloc(32, 0)
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000
+/** Must exceed max retained `event_log` catchup burst (`10,000` events, L1 §3.3) before `onFrame` attaches. */
+const MAX_EARLY_QUEUE_FRAMES = 16_384
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
@@ -304,7 +306,7 @@ class DuplexSecureChannel implements SecureChannel {
         return
       }
       if (this.frameListeners.size === 0) {
-        if (this.earlyQueue.length >= 64) {
+        if (this.earlyQueue.length >= MAX_EARLY_QUEUE_FRAMES) {
           this.close('early_queue_overflow')
           return
         }
