@@ -120,6 +120,9 @@ export function parseInviteUri(rawInvite: string): InviteTarget {
   if (authority === '') {
     throw new InvalidInviteError('Invite URI is missing authority host')
   }
+  if (rawInvite.includes(':0/') || parsedUrl.port === '0') {
+    throw new InvalidInviteError('Invite URI port must not be 0')
+  }
 
   const pathSegments = parsedUrl.pathname.split('/').filter(Boolean)
   if (pathSegments.length !== 1) {

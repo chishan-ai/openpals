@@ -69,6 +69,26 @@ export const AuthErrorCodeSchema = z.enum([
 ])
 export type AuthErrorCode = z.infer<typeof AuthErrorCodeSchema>
 
+/** `RoomHub.authenticate` / `decidePairing` decision contract shared with `hub-worker` IPC (L2 §2.3–§2.4). */
+export const AuthDecisionSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('accepted'),
+    role: NodeRoleSchema,
+    actor: ActorViewSchema,
+    relayDoorToken: z.string().min(1).max(128),
+  }),
+  z.object({
+    kind: z.literal('pairing'),
+    expiresInSec: z.number().int().positive(),
+  }),
+  z.object({
+    kind: z.literal('rejected'),
+    code: AuthErrorCodeSchema,
+    message: z.string().max(500).optional(),
+  }),
+])
+export type AuthDecision = z.infer<typeof AuthDecisionSchema>
+
 export const AuthResponseFrameSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('auth.pairing'),
