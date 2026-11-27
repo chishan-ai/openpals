@@ -1,7 +1,7 @@
-# `dsh-multiplayer` L2 设计（v3）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.1）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **v3 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.2](L1-domain-and-protocol.md)。v2 合入了 [06 评审](../reviews/06-L2-review.md)；v3 合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：房间能力改在 `agent/created` 安装（覆盖 DSH 自己恢复会话的情况）、`protocol` 拆出 Node 专用子路径、常驻 Agent 工具限制改用公开接口与空白名单、修正 Token 用量来源、简化 `causeSeqs` 轮次追踪、并行工具活动态计数、浏览器通道身份限制、读工具离线走镜像库。TypeScript 签名是契约，改动公开签名需同步更新本文档。所有 DSH 接口均已在 [`4b399c3`](../../.dsh-commit) 源码中核实。
+> **v3.1 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.2](L1-domain-and-protocol.md)。v2 合入 [06 评审](../reviews/06-L2-review.md)；v3 合入 [07 第二轮复核](../reviews/07-L2-second-review.md)；**v3.1 合入 [08 P0 技术验证实测结论](../reviews/08-P0-report.md)**：修正 Cordis 4 `static inject` 依赖声明语法（移除非法的 `{ required, optional }` 与内置属性 `'logger'`，可选服务改用 `ctx.inject` / `ctx.get`）、修复 `disableLocalTeam` 与 `TeamService`（`defaultEnabled: true`）在 `agent/created` 上的初始化顺序竞态并显式 `restrict({ deny })` 屏蔽 `team_task_*`、对齐 DSH `schedule` 插件采用预留 `sessionId` + 首次唤醒/打开时惰性建会话（规避 `blank: true` 空会话在侧栏隐藏及被“新建会话”复用的机制）、补充自定义 Web Profile 初始化命令与客户端 `ConnectionHandle` 类型窄化说明。TypeScript 签名是契约，改动公开签名需同步更新本文档。所有 DSH 接口均已在 [`4b399c3`](../../.dsh-commit) 源码与 `0.2.3-alpha.2` 真机运行态核实。
 
 ---
 
@@ -73,16 +73,21 @@ interface Config {
 | `BrowserChannel` | 注册 `/multiplayer/ws` | 本机浏览器多路复用通道 |
 | `compat.ts` | 模块 | 所有 DSH 接口调用的唯一出口 |
 
-插件依赖（核实：`ctx.agents.resume` 要求注入 `sessionPersistence`，见 `core/agent/src/index.ts:209`）：
+插件依赖（P0 实测核实：Cordis 4 的 `Inject` 只接受服务名数组或别名映射，传入 `{ required, optional }` 会被当成等待名为 `"required"` / `"optional"` 的服务而永久挂起；`ctx.logger` 是内置属性而非注册服务；`webServer`、`commands`、`agentTeams` 等按部署可选的服务通过 `this.ctx.inject(['...'], ...)` 或 `this.ctx.get('...')` 按需挂载；`ctx.agents.resume` 要求注入 `sessionPersistence`，见 `core/agent/src/index.ts:209`）：
 
 ```ts
-export const inject = {
-  required: [
-    'agents', 'sessions', 'sessionPersistence', 'tools', 'systemPrompt',
-    'webServer', 'workspaceRegistry', 'approval', 'logger',
-  ],
-  optional: ['agentDefaultModel', 'agentPresets', 'agentTeams', 'commands', 'sessionTitle'],
+class RoomManager extends Service {
+  static inject = [
+    'agents', 'sessions', 'sessionPersistence', 'tools',
+    'systemPrompt', 'workspaceRegistry', 'approval',
+  ]
+  static Config = HostConfigSchema   // @deepseek-ai/schemastery，字段默认可选，无 .optional()
 }
+// 可选服务按需接入：
+// this.ctx.inject(['webServer'], webCtx => ...)
+// this.ctx.inject(['commands'], cmdCtx => ...)
+// this.ctx.inject(['agentTeams'], teamCtx => ...)
+// this.ctx.get('agentDefaultModel') / this.ctx.get('agentPresets') / this.ctx.get('sessionTitle')
 ```
 
 ### 2.2 `RoomManager`（`ctx.multiplayer`）
@@ -114,7 +119,7 @@ interface RoomManager {
   /** 队长：踢出节点，吊销凭证并换中继门令牌 */
   kickNode(roomId: RoomId, nodeId: NodeId): Promise<void>
 
-  /** 绑定本机 Agent 到房间：注册 Actor + 创建或恢复专用 Session */
+  /** 绑定本机 Agent 到房间：注册 Actor + 预留稳定专用 SessionId（首次收到唤醒或主人从房间侧栏点“打开会话”时惰性建会话） */
   bindAgent(req: BindAgentRequest): Promise<LocalAgentBinding>
   unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void>
 
@@ -297,7 +302,8 @@ interface AgentBinding {
 
 - `AgentBridge` 在插件启动时注册全局 `ctx.on('agent/created', async ({ agent }) => ...)`，按 `agent.id` 查 `bindings.json`，命中则在 `agent.ctx` 上安装全部房间能力：房间工具（第三节）、`room:policy` / `room:identity`、工具拦截（2.9）、轮次追踪与用量统计（下文）、`disableLocalTeam`，并检查沙箱与审批策略，与绑定要求不一致时重新写入。该事件对新建和恢复都触发，且 Agent 在所有监听器完成前不处理排队输入（核实：`core/agent/src/runtime-types.ts:279-291`；DSH LiveShare 同样做法：`experimental/liveshare/src/host/share-host.ts:459`）。
 - 我们自己调 `agents.create` / `agents.resume` 时，`setup` 只挂角色预设（`agentPresets.mount`）。
-- 调 `resume` 前先查 `ctx.agents.get(sessionId)`，已在内存中直接使用，避免与 `session-controller` 重复恢复。
+- **预留 `sessionId`、惰性建会话**（P0 实测对齐 DSH 官方 `schedule/src/runtime.ts:419-451`）：DSH 的 `SessionListMetadata.blank` 在首次写入 `turn/start` 前恒为 `true`（`session-query/src/list-metadata.ts:18`），而前端 `ui-workspace` 会隐藏非当前选中的 `blank` 会话、把标题覆盖显示为“新对话”，且点击该工作区“新建对话”时会直接复用第一个未归档的 `blank` 会话（`ui-workspace/src/client/tree.ts:242, 293`、`navigation.ts:76-84`、`api/session-controller/src/agent.ts:384-402`）。因此 `bindAgent` 先在 `bindings.json` 预留确定性的 `sessionId`；真正落盘创建并挂载专用 Session 的时机放在**首次收到唤醒投递**（立即进入第 1 轮，`blank` 翻转为 `false`，侧栏稳定显示 `[Room] @handle` 且不会被“新建对话”劫持）或主人从房间侧栏主动点“打开会话”时。
+- 调 `resume` 前先查 `ctx.agents.get(sessionId)`，已在内存中直接使用；若磁盘尚无该预留 `sessionId`（`SessionPersistenceNotFoundError`），调用 `createRoomSession` 建会话并 `sessions.flush`。
 
 `deliver` 步骤：
 
@@ -317,8 +323,8 @@ interface AgentBinding {
 | 函数 | 封装的 DSH 接口 | 核实位置 |
 | :--- | :--- | :--- |
 | `onRoomAgentCreated(ctx, install)` | `ctx.on('agent/created', ({ agent }) => ...)`，命中绑定时在 `agent.ctx` 安装房间能力 | `core/agent/src/runtime-types.ts:279-291`、`experimental/liveshare/src/host/share-host.ts:459` |
-| `createRoomSession(ctx, opts)` | `workspaceRegistry.create` → `agents.create({ sessionId, meta, agentOptions: ctx.agentDefaultModel?.currentSelection(), setup: 只挂预设 })` → `workspace.attachSession` → `sessionTitle?.rename` | `experimental/webhook/src/session.ts:58, 107-128` |
-| `resumeRoomSession(ctx, sessionId)` | 先 `agents.get(sessionId)`，没有再 `agents.resume({ resumeSessionId, setup: 只挂预设 })` | `core/agent/src/index.ts:138-155`、`api/session-controller/src/agent.ts:335-371` |
+| `createRoomSession(ctx, opts)` | `workspaceRegistry.create` → `agents.create({ sessionId, meta, agentOptions: ctx.get('agentDefaultModel')?.currentSelection(), setup: 只挂预设 })` → `workspace.attachSession` → 锁定权限 → `sessionTitle?.rename` → `sessions.flush` | `experimental/webhook/src/session.ts:58, 107-128`、`schedule/src/runtime.ts:419-451` |
+| `ensureRoomSession(ctx, binding)` | 先 `agents.get(sessionId)`，再 `agents.resume`；捕获 `SessionPersistenceNotFoundError` 时按预留 `sessionId` 调 `createRoomSession` | `schedule/src/runtime.ts:455-463`、`core/agent/src/index.ts:138-155` |
 | `deliverToAgent(ctx, agent, msg)` | `agent.status`、`agent.steer`、`agent.followup`、`sessions.flush` | `core/agent/src/runtime-types.ts:200, 252, 261`、`core/session/src/index.ts:1088` |
 | `observeTurnCausesAndUsage(ctx, agent, cb)` | `agent.ctx.on('agent/inbox/claimed')`、`agent.ctx.on('agent/status')`、`ctx.on('session/event')` 中的 `assistant/message.usage` | `core/agent/src/runtime-types.ts:310, 329`、`core/session/src/types.ts:346-367` |
 | `lockMemberPermissions(session)` | `setSandboxMode(session, 'workspace-write')`、`setApprovalPolicy(session, 'ask')` | `sandbox-policy/src/session-mode.ts:53`、`user-approval/src/index.ts:118` |
@@ -326,7 +332,7 @@ interface AgentBinding {
 | `installToolGuard(agentCtx, guard, onActivity)` | `agentCtx.on('tools/pre-execute')`、`agentCtx.on('tools/execute')`、`agentCtx.on('tools/result')` | `core/tools/src/events.ts:18, 29, 49` |
 | `restrictResidentTools(ctx, agentCtx)` | `ctx.tools.definitions(undefined)` 取全局工具名，与 `['web_search', 'web_fetch']` 求交集后 `agentCtx.tools.restrict({ allow: 交集 })`；交集为空时 `restrict({ allow: [] })`（`view` 是私有方法，不能用） | `core/tools/src/index.ts:162-199, 305` |
 | `registerRoomPrompt(agentCtx, identity)` | `systemPrompt.section({ order: 610 })`、`systemPrompt.context({ order: 125, required: true })` | `core/system-prompt` |
-| `disableLocalTeam(ctx, agent)` | `agentTeams?.setEnabled(agent, false)`（仅 `defaultEnabled` 时需要） | `team/agent-team` |
+| `disableLocalTeam(ctx, agent)` | `ctx.tools.definitions(undefined)` 与 `['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update']` 求交集非空时调 `agent.ctx.tools.restrict({ deny })`；并在 `ctx.inject(['agentTeams'], ...)` 注册的 `agent/created` 钩子中 `await agentTeams.setEnabled(agent, false)`（确保晚于 `TeamService` 自身的 `defaultEnabled` 钩子执行） | `team/agent-team/src/index.ts:80-86, 112-117`、`team/tool-agent-team/src/index.ts:112-142` |
 | `mountPreset(ctx, agentCtx, id)` | `agentPresets?.mount` | `preset/agent-preset-registry` |
 | `registerSlashCommand(ctx, def)` | `commands?.register({ ...def, recordInput: false })` | `interaction/commands/src/index.ts:74` |
 | `isOwnerPeer(peer)` | `peer?.principal.kind === 'owner'` | `experimental/inspector/src/host/plugin.ts:136` |
@@ -625,7 +631,7 @@ RoomWorkspacePage（main[key='multiplayer']）
                  →  React 组件（只读框架生成的 use<Name> hooks 与 declared store，调用动作回调）
 ```
 
-- 浏览器端用 `ctx.connection.openWebSocket('/multiplayer/ws')` 建连接，而不是直接 `new WebSocket`：Web 版解析 `document.baseURI`，桌面版解析 `__DSH_TRANSPORT__.streamBaseUrl` 并由 Electron 自动附带 `dsh-desktop-session` 凭据（核实：`client/connection/src/client/index.ts:274`、`apps/desktop/src/main.ts:831`）。
+- 浏览器端用 `(ctx.get('connection') as ConnectionHandle).openWebSocket('/multiplayer/ws')` 建连接（`@deepseek-ai/dsh-client-connection/client` 因前后端共用 `'connection'` 键名而未做全局 `Context` 合并，需显式按 `ConnectionHandle` 窄化），而不是直接 `new WebSocket`：Web 版解析 `document.baseURI`，桌面版解析 `__DSH_TRANSPORT__.streamBaseUrl` 并由 Electron 自动附带 `dsh-desktop-session` 凭据（核实：`client/connection/src/client/index.ts:274`、`apps/desktop/src/main.ts:831`）。
 - 断线自动重连；重连后收到 `registry.snapshot` 整体替换状态，并重发当前选中房间的 `room.set_active`（与 DSH 的“开场快照 + 增量”模式一致）。
 - 只有当前激活的房间接收完整 `room.sync` / `room.push` 消息流；其他后台房间只通过 `registry.updated` 更新连接状态、未读数、角标与待配对提示。
 
@@ -637,8 +643,12 @@ RoomWorkspacePage（main[key='multiplayer']）
 
 ### 5.1 准备
 
-- 新建测试 profile：`dsh plugin --profile mp-dev add ./packages/bundle`（本地链接）。
-- DSH 版本与 `.dsh-commit` 一致（0.2.3-alpha.2）：可用本地源码 `pnpm dsh --profile mp-dev web`，或 npm 上同版本。
+- 基于 `web` 默认模板初始化测试 profile 并挂载本地绝对路径（`dsh plugin add` 拒绝相对路径）：
+  ```sh
+  dsh --profile mp-dev --from-default-profile web --dump-config >/dev/null
+  dsh plugin --profile mp-dev add "$PWD/packages/bundle"
+  ```
+- DSH 版本与 `.dsh-commit` 一致（`0.2.3-alpha.2`，Node 要求 `^24.22.3 || >=26.13.1`）：启动使用 `dsh --profile mp-dev --no-open`（自定义 profile 启动时不带末尾 `web` 位置参数）。
 - `dsh --profile mp-dev --dump-config` 能看到 `multiplayer-host` 与 `multiplayer-ui` 两行。
 
 ### 5.2 验证项
@@ -653,7 +663,7 @@ RoomWorkspacePage（main[key='multiplayer']）
 | V6 | 唤醒投递与轮次追踪 | 空闲时 `followup` 让 Agent 回复；运行中 `steer` 被下一步收到；Agent 调用 `wait_agent` 时 `steer` 立即唤醒；`agent/inbox/claimed` 能按 `turn` 拿到 `triggerSeqs` | 非发起方调用 `steer` 及 `claimed` 事件时序 |
 | V7 | 作用域工具与提示词 | `room_send_message` 桩工具只出现在专用 Session，普通会话看不到；`room:identity` 出现在请求上下文中，位置在 `subagent:identity` 之后 | 作用域内 `required` 上下文与数字 `order` 的组装结果 |
 | V8 | 权限锁定与拦截状态流 | 专用 Session 显示为 `workspace-write` + `ask`；Agent 调 `bash` 时先推 `waiting_local_approval`、弹出原生审批，批准后推 `running_tool`，拒绝或完成后回到 `thinking`/`idle` | `tools/pre-execute` 返回 `ask` 与 `tools/execute`、`tools/result` 的完整串联 |
-| V9 | 消息来源显示与命令脱敏 | `room-message`（`relay`）与 `room-notice`（`notice`）正常渲染且可重放；执行 `/room join dshm://...#secret` 后会话 `.jsonl` 不含 `#secret` | 扩展 `MessageSource` 在前端对话流的呈现与 `recordInput: false` |
+| V9 | 消息来源显示与命令脱敏 | `room-message`（`relay`）与 `room-notice`（`notice`）正常渲染（`ui-chat` 呈献为可展开的“收到执行请求 / Execution requested”触发卡片，点开可见完整身份头与脱敏正文）且可重放（通过 `validateSessionLog(header, events)`）；执行 `/room join dshm://...#secret` 后会话 `.jsonl` 不含 `#secret` | 扩展 `MessageSource` 在前端对话流的呈现与 `recordInput: false` |
 
 ### 5.3 P0 不做的事
 

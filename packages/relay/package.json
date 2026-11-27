@@ -1,0 +1,30 @@
+{
+  "name": "@dsh-multiplayer/relay",
+  "version": "0.0.1",
+  "description": "Stateless E2EE blind ciphertext relay for dsh-multiplayer",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "bin": {
+    "dsh-multiplayer-relay": "./bin/relay.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

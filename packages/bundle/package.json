@@ -1,0 +1,38 @@
+{
+  "name": "dsh-multiplayer",
+  "version": "0.0.1",
+  "description": "Multiplayer shared rooms and multi-agent collaboration plugin for DeepSeek Harness",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "bin": {
+    "dsh-multiplayer": "./bin/cli.js"
+  },
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.2.3-alpha.2"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "bin",
+    "lib",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "build": "tsdown",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@dsh-multiplayer/client-ui": "workspace:*",
+    "@dsh-multiplayer/host": "workspace:*"
+  }
+}

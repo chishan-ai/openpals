@@ -1,6 +1,8 @@
-# DeepSeek Harness source: local reference and test host only, never committed.
-# Recreate it with scripts/setup-dsh.sh (pinned commit in .dsh-commit).
+# DeepSeek Harness source & local verification toolchain: local only, never committed.
+# Recreate DSH source with scripts/setup-dsh.sh (pinned commit in .dsh-commit).
 /deepseek-harness/
+/.tools/
+*.tgz
 
 # Dependencies and build output
 node_modules/
