@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L2 设计（v3.4）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.5）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **v3.5 说明**：承接 [L1 v6.5](L1-domain-and-protocol.md)。`RoomHub`（2.3）补齐 `ackResidentWakes` 签名并对 `upsertResidentAgent` 做运行期 Schema 与事件字节上限校验。
+>
 > **v3.4 说明**：承接 [L1 v6.4](L1-domain-and-protocol.md)。`RoomHub`（2.3）补齐 `upsertResidentAgent`（登记常驻公共 Agent）与 `openResidentWakes`（常驻 Agent 唤醒由 Hub 内部投递），`openWakesFor` 不再包含常驻 Agent 唤醒；`onCommitted` 监听器抛错被隔离，不影响已提交指令的返回。
 >
 > **v3.3 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.3](L1-domain-and-protocol.md)。`RoomManager` 补齐 `ensureAgentSession`（供前端“打开会话”在跳转前触发惰性建会话）与 `markRoomRead`（推进本地已读游标清零未读角标）。
@@ -180,8 +182,9 @@ class RoomHub {
   /** 登记或更新常驻公共 Agent（挂在队长节点名下，kind = 'resident_agent'） */
   upsertResidentAgent(opts: { actorId?: ActorId; handle: Handle; displayName: string; roleSummary: string;
     capabilities?: string[]; residentDailyTokens?: number; enabled?: boolean }): ActorView
-  /** 常驻公共 Agent 名下未确认的唤醒，由 Hub 内部投递 */
+  /** 常驻公共 Agent 名下未确认的唤醒，由 Hub 内部投递并确认 */
   openResidentWakes(): WakeView[]
+  ackResidentWakes(wakeIds: readonly string[]): number
   /** 成员节点上报的瞬态状态（校验 Actor 归属后只更新内存状态并广播，不写 SQLite） */
   acceptEphemeral(nodeId: NodeId, frame: ClientEphemeralFrame): void
 

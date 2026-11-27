@@ -101,28 +101,40 @@ describe('M2 RoomHub review regressions (T1)', () => {
     }
   })
 
-  it('records business-error receipts so replaying the same reqId returns the original error (at-most-once)', () => {
-    const { hub, cap, alice, cmd } = setup()
+  it('does NOT cache business-error receipts so transient failures can be retried and never evict committed acks', () => {
+    const { hub, cap, alice, cmd } = setup({
+      retentionLimits: { maxEvents: 100, maxReceipts: 3, ackedWakeRetentionMs: 60_000 },
+    })
     try {
-      cmd(cap.nodeId, alice.actorId, { type: 'task.create', subject: 'T', description: '' })
+      const committed = cmd(cap.nodeId, alice.actorId, {
+        type: 'task.create', subject: 'T', description: '',
+      }, { reqId: 'committed-ack-1' })
+      expect(committed.kind).toBe('ack')
+
       const stale: CommandAction = {
         type: 'task.transition',
         taskId: 'task-1',
         expectedRevision: 2,
         transition: { action: 'edit', subject: 'renamed' },
       }
-      const first = cmd(cap.nodeId, alice.actorId, stale, { reqId: 'retry-me' })
-      expect(first).toMatchObject({ kind: 'err', code: 'CAS_CONFLICT' })
+      // 10 failing attempts neither poison `retry-me` nor evict `committed-ack-1`
+      for (let i = 0; i < 10; i++) {
+        const bad = cmd(cap.nodeId, alice.actorId, stale, { reqId: i === 0 ? 'retry-me' : `bad-${i}` })
+        expect(bad).toMatchObject({ kind: 'err', code: 'CAS_CONFLICT' })
+      }
+      hub.pruneRetention()
 
-      // Task moves to revision 2, so a fresh execution WOULD now succeed
+      // Committed receipt is still preserved
+      const replayCommitted = cmd(cap.nodeId, alice.actorId, {
+        type: 'task.create', subject: 'Duplicate', description: '',
+      }, { reqId: 'committed-ack-1' })
+      expect(replayCommitted).toEqual(committed)
+
+      // Once task advances to revision 2, retrying `retry-me` succeeds cleanly
       expect(cmd(cap.nodeId, alice.actorId, {
         type: 'task.transition', taskId: 'task-1', expectedRevision: 1, transition: { action: 'claim' },
       }).kind).toBe('ack')
-      const head = hub.headSeq()
-
-      const replay = cmd(cap.nodeId, alice.actorId, stale, { reqId: 'retry-me' })
-      expect(replay).toEqual(first)
-      expect(hub.headSeq()).toBe(head)
+      expect(cmd(cap.nodeId, alice.actorId, stale, { reqId: 'retry-me' }).kind).toBe('ack')
     } finally {
       hub.close()
     }
@@ -165,12 +177,26 @@ describe('M2 RoomHub review regressions (T1)', () => {
       expect(hugeDoc).toMatchObject({ kind: 'err', code: 'VALIDATION_FAILED' })
       expect(hub.headSeq()).toBe(head0)
 
-      // Near-limit single messages (~105 KB each) are accepted
-      for (let i = 0; i < 3; i++) {
+      // Near-limit single messages (~63 KB UTF-8 each; 5 * 63 KB = 315 KB -> >= 3 baseline chunks)
+      // and max-size CJK task description + summary succeed
+      for (let i = 0; i < 5; i++) {
         expect(cmd(cap.nodeId, alice.actorId, {
-          type: 'message.send', channelId: DEFAULT_GENERAL_CHANNEL_ID, bodyMd: `${'中'.repeat(35_000)}${i}`,
+          type: 'message.send', channelId: DEFAULT_GENERAL_CHANNEL_ID, bodyMd: `${'中'.repeat(21_000)}${i}`,
         }).kind).toBe('ack')
       }
+      // Max-byte CJK description (~30 KB) + max-byte CJK resultSummary (~15 KB) fits well under 112 KiB
+      expect(cmd(cap.nodeId, alice.actorId, {
+        type: 'task.create', subject: '长中文任务', description: '述'.repeat(10_000),
+      }).kind).toBe('ack')
+      expect(cmd(cap.nodeId, alice.actorId, {
+        type: 'task.transition', taskId: 'task-1', expectedRevision: 1, transition: { action: 'claim' },
+      }).kind).toBe('ack')
+      expect(cmd(cap.nodeId, alice.actorId, {
+        type: 'task.transition',
+        taskId: 'task-1',
+        expectedRevision: 2,
+        transition: { action: 'complete', resultSummary: '果'.repeat(5_000) },
+      }).kind).toBe('ack')
       for (const e of hub.eventsAfter(0, 100)) {
         const bytes = utf8.encode(JSON.stringify({ kind: 'evt', seq: e.seq, event: e.event })).byteLength
         expect(bytes).toBeLessThan(MAX_WIRE_FRAME_BYTES / 2)
@@ -195,12 +221,21 @@ describe('M2 RoomHub review regressions (T1)', () => {
           type: 'actor.upsert_agent', handle: `bot-${i}` as Handle, displayName: `Bot ${i}`, roleSummary: 'r'.repeat(480),
         }).kind).toBe('ack')
       }
+      for (let i = 0; i < 80; i++) {
+        expect(cmd(cap.nodeId, alice.actorId, {
+          type: 'channel.create', name: `chan-${i}` as Handle, topic: 't'.repeat(450),
+        }).kind).toBe('ack')
+      }
       const maxChunkBytes = 32 * 1024
       const snap = hub.baseline({ maxChunkBytes })
       const roomParts = snap.parts.filter(p => p.type === 'room')
+      const channelParts = snap.parts.filter(p => p.type === 'channels')
       expect(roomParts.length).toBeGreaterThan(1)
+      expect(channelParts.length).toBeGreaterThan(1)
       const allActors = roomParts.flatMap(p => (p.type === 'room' ? p.actors : []))
+      const allChannels = channelParts.flatMap(p => (p.type === 'channels' ? p.channels : []))
       expect(new Set(allActors.map(a => a.actorId)).size).toBe(121)
+      expect(new Set(allChannels.map(c => c.channelId)).size).toBe(81)
       snap.parts.forEach((part, index) => {
         const bytes = utf8.encode(JSON.stringify({ kind: 'sync.baseline_chunk', atSeq: snap.atSeq, index, part })).byteLength
         expect(bytes).toBeLessThanOrEqual(maxChunkBytes)
@@ -226,19 +261,31 @@ describe('M2 RoomHub review regressions (T1)', () => {
       expect(hub.executeResident(pm.actorId, { type: 'wake.ack', wakeIds: ['wake_x'] }))
         .toMatchObject({ kind: 'err', code: 'FORBIDDEN' })
 
-      // Bob creates a task; resident (no captain privilege) cannot delete it, captain can
+      // Bob creates a task; neither resident NOR captain's member_agent can delete it; only human captain can
       ackData(cmd(bob.nodeId, bob.actor.actorId, { type: 'task.create', subject: 'Bob task', description: '' }))
       expect(hub.executeResident(pm.actorId, {
+        type: 'task.transition', taskId: 'task-1', expectedRevision: 1, transition: { action: 'delete' },
+      })).toMatchObject({ kind: 'err', code: 'FORBIDDEN' })
+      expect(cmd(cap.nodeId, aliceAgent.actorId, {
         type: 'task.transition', taskId: 'task-1', expectedRevision: 1, transition: { action: 'delete' },
       })).toMatchObject({ kind: 'err', code: 'FORBIDDEN' })
       expect(cmd(cap.nodeId, alice.actorId, {
         type: 'task.transition', taskId: 'task-1', expectedRevision: 1, transition: { action: 'delete' },
       }).kind).toBe('ack')
 
-      // A member agent cannot register further agents
+      // A member agent cannot register further agents OR toggle actor.set_enabled (even on captain's node)
       expect(cmd(cap.nodeId, aliceAgent.actorId, {
         type: 'actor.upsert_agent', handle: 'a1-child' as Handle, displayName: 'child', roleSummary: '',
       })).toMatchObject({ kind: 'err', code: 'FORBIDDEN' })
+      expect(cmd(cap.nodeId, aliceAgent.actorId, {
+        type: 'actor.set_enabled', targetActorId: pm.actorId, enabled: false,
+      })).toMatchObject({ kind: 'err', code: 'FORBIDDEN' })
+
+      // Runtime validation on upsertResidentAgent
+      expect(() => hub.upsertResidentAgent({ handle: 'BAD_UPPER' as Handle, displayName: 'x', roleSummary: '' }))
+        .toThrow(/Invalid resident handle/)
+      expect(() => hub.upsertResidentAgent({ handle: 'ok-pm' as Handle, displayName: '   ', roleSummary: '' }))
+        .toThrow(/displayName/)
 
       // Resident handle collision with an existing member agent
       expect(() => hub.upsertResidentAgent({ handle: 'a1-fe' as Handle, displayName: 'x', roleSummary: '' }))

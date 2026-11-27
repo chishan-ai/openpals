@@ -142,10 +142,30 @@ export const SyncFrameSchema = z.discriminatedUnion('kind', [
 ])
 export type SyncFrame = z.infer<typeof SyncFrameSchema>
 
+const utf8Encoder = new TextEncoder()
+
+/** Enforce JSON-escaped UTF-8 byte cap at protocol boundary so valid fields never trip Hub's 112 KiB event cap (L1 v6.5 §3.1). */
+function maxJsonUtf8Bytes(maxBytes: number, fieldName: string) {
+  return (val: string) => {
+    // Subtract 2 for surrounding JSON string quotes
+    const escapedBytes = utf8Encoder.encode(JSON.stringify(val)).byteLength - 2
+    return escapedBytes <= maxBytes
+  }
+}
+
+const BodyMdSchema = z.string().trim().min(1).max(65_536)
+  .refine(maxJsonUtf8Bytes(64 * 1024, 'bodyMd'), 'message.bodyMd exceeds 64 KiB UTF-8 limit')
+const TaskDescriptionSchema = z.string().max(32_768)
+  .refine(maxJsonUtf8Bytes(32 * 1024, 'description'), 'task.description exceeds 32 KiB UTF-8 limit')
+const TaskNoteSchema = z.string().trim().min(1).max(16_384)
+  .refine(maxJsonUtf8Bytes(16 * 1024, 'note'), 'task note/summary exceeds 16 KiB UTF-8 limit')
+const MemoryContentSchema = z.string().max(98_304)
+  .refine(maxJsonUtf8Bytes(96 * 1024, 'contentMd'), 'memory.contentMd exceeds 96 KiB UTF-8 limit')
+
 const EditTaskTransitionSchema = z.object({
   action: z.literal('edit'),
   subject: z.string().trim().min(1).max(240).optional(),
-  description: z.string().max(32_768).optional(),
+  description: TaskDescriptionSchema.optional(),
   writeScopes: z.array(WriteScopeSchema).optional(),
 }).refine(
   v => v.subject !== undefined || v.description !== undefined || v.writeScopes !== undefined,
@@ -159,7 +179,7 @@ export const TaskTransitionSchema = z.union([
   z.object({
     action: z.literal('handoff'),
     ownerActorId: ActorIdSchema,
-    handoffNote: z.string().trim().min(1).max(16_384),
+    handoffNote: TaskNoteSchema,
   }),
   z.object({ action: z.literal('release') }),
   z.object({
@@ -169,15 +189,15 @@ export const TaskTransitionSchema = z.union([
   }),
   z.object({
     action: z.literal('approve'),
-    resultSummary: z.string().trim().min(1).max(16_384),
+    resultSummary: TaskNoteSchema,
   }),
   z.object({
     action: z.literal('request_changes'),
-    note: z.string().trim().min(1).max(16_384),
+    note: TaskNoteSchema,
   }),
   z.object({
     action: z.literal('complete'),
-    resultSummary: z.string().trim().min(1).max(16_384),
+    resultSummary: TaskNoteSchema,
     gitRef: GitRefSchema.optional(),
   }),
   EditTaskTransitionSchema,
@@ -197,7 +217,7 @@ export const CommandActionSchema = z.discriminatedUnion('type', [
     channelId: ChannelIdSchema,
     threadId: ThreadIdSchema.optional(),
     replyToMessageId: MessageIdSchema.optional(),
-    bodyMd: z.string().trim().min(1).max(65_536),
+    bodyMd: BodyMdSchema,
     blocks: z.array(MessageBlockSchema).max(20).optional(),
   }),
   z.object({
@@ -213,7 +233,7 @@ export const CommandActionSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('task.create'),
     subject: z.string().trim().min(1).max(240),
-    description: z.string().max(32_768),
+    description: TaskDescriptionSchema,
     assigneeActorId: ActorIdSchema.optional(),
     reviewerActorId: ActorIdSchema.optional(),
     blockedBy: z.array(TaskIdSchema).max(50).optional(),
@@ -231,7 +251,7 @@ export const CommandActionSchema = z.discriminatedUnion('type', [
     docSlug: DocSlugSchema,
     expectedRevision: z.number().int().nonnegative(),
     title: z.string().trim().min(1).max(240),
-    contentMd: z.string().max(131_072),
+    contentMd: MemoryContentSchema,
     pinnedInPrompt: z.boolean().optional(),
   }),
   z.object({
