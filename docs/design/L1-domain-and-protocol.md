@@ -1,7 +1,7 @@
 # `dsh-multiplayer` L1 设计（v6.2）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
-> **v6.2 说明**：合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：一条指令一个事件一个 `seq`（跳数超限不再另发系统消息）、新增 5.5 领域事件与共享视图类型、读指令不写日志、追平后补发瞬态快照、房间能力改在 `agent/created` 安装、常驻 Agent 工具限制改用公开接口、`approve` 不产生唤醒。上层约束见 [L0 v2.7](L0-architecture.md)，接口契约见 [L2 v3](L2-interfaces.md)。
+> **v6.2 说明**：合入 [07 第二轮复核](../reviews/07-L2-second-review.md)：一条指令一个事件一个 `seq`（跳数超限不再另发系统消息）、新增 5.5 领域事件与共享视图类型、读指令不写日志、追平后补发瞬态快照、房间能力改在 `agent/created` 安装、常驻 Agent 工具限制改用公开接口、`approve` 不产生唤醒。上层约束见 [L0 v2.7](L0-architecture.md)，接口契约见 [L2 v3.1](L2-interfaces.md)。
 >
 > **v6.1 说明**：在 v6（完整自包含版）基础上，已同步合入 [L2 设计评审](../reviews/06-L2-review.md) 发现的跨层协议与前端清单修正（补齐成员上行瞬态 `ClientEphemeralFrame`、`message.send` 自动建串与 `thread.set_status`、`history.page` / `search.messages` 可选游标、`/multiplayer/ws` 的 `registry.result` 与房间激活/管理帧、`MessageSource.triggerSeqs` 数组、修正 `tools/pre-execute` `{ kind: 'ask' }` 与 `dsh.client` 清单）。上层约束见 [L0 v2.6](L0-architecture.md)，接口契约见 [L2 v2](L2-interfaces.md)。
 
