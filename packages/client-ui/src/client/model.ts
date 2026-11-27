@@ -28,6 +28,8 @@ import {
   type RoomMetaView,
   type SyncFrame,
   type TaskDepView,
+  type TaskId,
+  type TaskTransition,
   type TaskView,
   type ThreadId,
   type ThreadStatus,
@@ -62,6 +64,7 @@ export interface ActiveRoomViewState {
 
 export interface ClientRoomUiSnapshot {
   readonly wsConnected: boolean
+  readonly uiWorkspaceAvailable: boolean
   readonly localNodeId: NodeId | null
   readonly rooms: readonly LocalRoomSummary[]
   readonly bindings: readonly LocalAgentBinding[]
@@ -117,6 +120,7 @@ function mergeMessagesSorted(existing: readonly MessageView[], incoming: readonl
 export class ClientRoomModel {
   private snapshot: ClientRoomUiSnapshot = Object.freeze({
     wsConnected: false,
+    uiWorkspaceAvailable: false,
     localNodeId: null,
     rooms: [],
     bindings: [],
@@ -271,6 +275,11 @@ export class ClientRoomModel {
 
   clearError(): void {
     this.update({ lastError: null })
+  }
+
+  setUiWorkspaceAvailable(available: boolean): void {
+    if (this.snapshot.uiWorkspaceAvailable === available) return
+    this.update({ uiWorkspaceAvailable: available })
   }
 
   // ---------------------------------------------------------------------------
@@ -495,6 +504,43 @@ export class ClientRoomModel {
       type: 'thread.set_status',
       threadId,
       status,
+    })
+    if (res.kind === 'err') {
+      this.update({ lastError: `${res.code}: ${res.message}` })
+      throw new Error(res.message)
+    }
+  }
+
+  async createTask(input: {
+    subject: string
+    description: string
+    assigneeActorId?: ActorId
+    reviewerActorId?: ActorId
+    blockedBy?: TaskId[]
+    writeScopes?: string[]
+  }): Promise<TaskView> {
+    const res = await this.sendRoomCommand({
+      type: 'task.create',
+      subject: input.subject.trim(),
+      description: input.description,
+      ...(input.assigneeActorId ? { assigneeActorId: input.assigneeActorId } : {}),
+      ...(input.reviewerActorId ? { reviewerActorId: input.reviewerActorId } : {}),
+      ...(input.blockedBy && input.blockedBy.length > 0 ? { blockedBy: input.blockedBy } : {}),
+      ...(input.writeScopes && input.writeScopes.length > 0 ? { writeScopes: input.writeScopes } : {}),
+    })
+    if (res.kind === 'err') {
+      this.update({ lastError: `${res.code}: ${res.message}` })
+      throw new Error(res.message)
+    }
+    return (res.data as { task: TaskView }).task
+  }
+
+  async transitionTask(taskId: TaskId, expectedRevision: number, transition: TaskTransition): Promise<void> {
+    const res = await this.sendRoomCommand({
+      type: 'task.transition',
+      taskId,
+      expectedRevision,
+      transition,
     })
     if (res.kind === 'err') {
       this.update({ lastError: `${res.code}: ${res.message}` })
