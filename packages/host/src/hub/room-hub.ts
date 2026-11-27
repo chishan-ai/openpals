@@ -1686,6 +1686,50 @@ export class RoomHub {
     return openWakesForNode(this.db, nodeId)
   }
 
+  actorNodeId(actorId: ActorId): NodeId | undefined {
+    const row = this.db.prepare('SELECT node_id FROM actors WHERE actor_id = ?').get(actorId) as
+      | { node_id: string }
+      | undefined
+    return row ? (row.node_id as NodeId) : undefined
+  }
+
+  /** Fast indexed SQL unread & @mention counter for `CaptainRoomNode` (survives `event_log` pruning). */
+  countUnreadForNode(afterSeq: number, nodeId: NodeId): { unreadCount: number; mentionCount: number } {
+    const actors = this.db
+      .prepare('SELECT actor_id, handle FROM actors WHERE node_id = ?')
+      .all(nodeId) as Array<{ actor_id: string; handle: string }>
+    const actorIds = actors.map(a => a.actor_id)
+    const handles = actors.map(a => a.handle)
+
+    const actorExclude = actorIds.length > 0
+      ? `AND sender_actor_id NOT IN (${actorIds.map(() => '?').join(', ')})`
+      : ''
+    const unreadCount = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS cnt FROM messages WHERE seq > ? ${actorExclude}`)
+        .get(afterSeq, ...actorIds) as { cnt: number }
+    ).cnt
+
+    if (handles.length === 0) {
+      return { unreadCount, mentionCount: 0 }
+    }
+    const handlePh = handles.map(() => '?').join(', ')
+    const mentionExclude = actorIds.length > 0
+      ? `AND m.sender_actor_id NOT IN (${actorIds.map(() => '?').join(', ')})`
+      : ''
+    const mentionCount = (
+      this.db
+        .prepare(`
+          SELECT COUNT(DISTINCT m.seq) AS cnt
+          FROM messages m, json_each(m.mentions_json) j
+          WHERE m.seq > ? AND j.value IN (${handlePh}) ${mentionExclude}
+        `)
+        .get(afterSeq, ...handles, ...actorIds) as { cnt: number }
+    ).cnt
+
+    return { unreadCount, mentionCount }
+  }
+
   openResidentWakes(): WakeView[] {
     return openResidentWakes(this.db)
   }
