@@ -2,14 +2,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { type Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import {
-  P0ClientFrameSchema,
-  type LocalAgentBinding,
-  type LocalRoomSummary,
-  type P0ServerFrame,
+import type {
+  LocalAgentBinding,
+  LocalRoomSummary,
 } from '@dsh-multiplayer/protocol'
-import { WebSocketServer, type WebSocket } from 'ws'
-import { isOwnerPeer } from './compat.js'
+import { BrowserChannel } from './entry/browser-channel.js'
 import { mountRoomSlashCommand } from './entry/slash-command.js'
 import { verifyHubSchema } from './hub/schema.js'
 import { RoomManager, type Observable } from './node/room-manager.js'
@@ -35,6 +32,7 @@ export * from './bridge/tools.js'
 export * from './bridge/agent-bridge.js'
 export * from './node/room-manager.js'
 export * from './entry/slash-command.js'
+export * from './entry/browser-channel.js'
 
 export const name = 'multiplayer-host'
 
@@ -87,8 +85,8 @@ export class MultiplayerHostService extends Service {
   static Config = HostConfigSchema
 
   readonly manager: RoomManager
+  readonly browserChannel: BrowserChannel
   readonly dataDir: string
-  private readonly wsClients = new Set<WebSocket>()
   sqliteOk = false
   sqliteFtsHits = 0
   lastSlashCommand = ''
@@ -108,6 +106,7 @@ export class MultiplayerHostService extends Service {
       relayUrl: config.relayUrl,
       coalesceWindowMs: config.coalesceWindowMs,
     })
+    this.browserChannel = new BrowserChannel(this.manager)
   }
 
   get rooms(): Observable<readonly LocalRoomSummary[]> {
@@ -177,6 +176,7 @@ export class MultiplayerHostService extends Service {
 
     await this.manager.start()
     this.ctx.effect(() => () => {
+      this.browserChannel.close()
       void this.manager.close()
     })
 
@@ -190,62 +190,15 @@ export class MultiplayerHostService extends Service {
       }
     })
 
-    // Temporary P0 `/multiplayer/ws` bridge kept alive until M6a swaps in full `BrowserChannel`
+    // Mount multiplexed owner-only `/multiplayer/ws` `BrowserChannel` (L1 §5.4, L2 §2.10)
     this.ctx.inject(['webServer'], (webCtx) => {
-      const wss = new WebSocketServer({ noServer: true })
       webCtx.effect(() => webCtx.webServer.registerUpgrade({
         path: '/multiplayer/ws',
         auth: 'required',
         handler: (req, socket, head, peer) => {
-          if (!isOwnerPeer(peer)) {
-            socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 9\r\n\r\nforbidden')
-            socket.destroy()
-            return
-          }
-          wss.handleUpgrade(req, socket, head, ws => this.attachCompatBrowserSocket(ws))
+          this.browserChannel.handleUpgrade(req, socket, head, peer)
         },
       }))
-      webCtx.effect(() => () => {
-        for (const client of this.wsClients) client.close()
-        this.wsClients.clear()
-        wss.close()
-      })
-    })
-  }
-
-  private snapshotFrame(lastError?: string): P0ServerFrame {
-    const firstBinding = this.manager.bindings.current[0]
-    const totalMentions = this.manager.rooms.current.reduce((sum, r) => sum + r.mentionCount, 0)
-    return {
-      kind: 'p0.snapshot',
-      sqliteOk: this.sqliteOk,
-      sqliteFtsHits: this.sqliteFtsHits,
-      workerPort: this.manager.workerPort,
-      boundSessionId: firstBinding?.sessionId ?? null,
-      unreadMentions: totalMentions,
-      activities: [],
-      ...(lastError === undefined ? {} : { lastError }),
-    }
-  }
-
-  private attachCompatBrowserSocket(ws: WebSocket): void {
-    this.wsClients.add(ws)
-    ws.send(JSON.stringify(this.snapshotFrame()))
-    ws.on('message', (raw) => {
-      try {
-        const text = typeof raw === 'string' ? raw : Buffer.from(raw as ArrayBuffer).toString('utf8')
-        const parsed = P0ClientFrameSchema.parse(JSON.parse(text))
-        if (parsed.kind === 'p0.ping') {
-          ws.send(JSON.stringify({ kind: 'p0.pong', id: parsed.id, ts: parsed.ts, serverTs: Date.now() }))
-        } else {
-          ws.send(JSON.stringify(this.snapshotFrame()))
-        }
-      } catch (err) {
-        ws.send(JSON.stringify(this.snapshotFrame(err instanceof Error ? err.message : String(err))))
-      }
-    })
-    ws.on('close', () => {
-      this.wsClients.delete(ws)
     })
   }
 }

@@ -1,0 +1,823 @@
+import type { ConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/client'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import {
+  BrowserDownstreamFrameSchema,
+  DEFAULT_GENERAL_CHANNEL_ID,
+  mintUuidV7Hex,
+  type ActorId,
+  type ActorView,
+  type AgentActivityState,
+  type BaselinePart,
+  type BrowserUpstreamFrame,
+  type ChannelId,
+  type ChannelView,
+  type CommandAction,
+  type CommandResultFrame,
+  type DomainEvent,
+  type Handle,
+  type InviteMode,
+  type LocalAgentBinding,
+  type LocalRoomSummary,
+  type MemoryDocView,
+  type MessageId,
+  type MessageView,
+  type NodeId,
+  type NodeView,
+  type PushFrame,
+  type RoomId,
+  type RoomMetaView,
+  type SyncFrame,
+  type TaskDepView,
+  type TaskView,
+  type ThreadId,
+  type ThreadStatus,
+  type ThreadView,
+} from '@dsh-multiplayer/protocol'
+
+export type DialogState =
+  | null
+  | { readonly kind: 'host' }
+  | { readonly kind: 'join' }
+  | { readonly kind: 'invite'; readonly roomId: RoomId; readonly latestInvite?: string }
+  | { readonly kind: 'pairing'; readonly roomId: RoomId }
+  | { readonly kind: 'bind_agent'; readonly roomId: RoomId }
+
+export type InspectorTab = 'tasks' | 'members' | null
+
+export interface ActiveRoomViewState {
+  readonly roomId: RoomId
+  readonly room?: RoomMetaView
+  readonly nodes: readonly NodeView[]
+  readonly actors: readonly ActorView[]
+  readonly channels: readonly ChannelView[]
+  readonly threads: readonly ThreadView[]
+  readonly tasks: readonly TaskView[]
+  readonly taskDeps: readonly TaskDepView[]
+  readonly memoryDocs: readonly MemoryDocView[]
+  readonly onlineNodeIds: readonly NodeId[]
+  readonly agentActivities: readonly AgentActivityState[]
+  readonly messagesByChannel: Readonly<Record<string, readonly MessageView[]>>
+  readonly lastAppliedSeq: number
+}
+
+export interface ClientRoomUiSnapshot {
+  readonly wsConnected: boolean
+  readonly localNodeId: NodeId | null
+  readonly rooms: readonly LocalRoomSummary[]
+  readonly bindings: readonly LocalAgentBinding[]
+  readonly totalMentions: number
+  readonly activeRoomId: RoomId | null
+  readonly activeChannelId: ChannelId
+  readonly activeThreadId: ThreadId | null
+  readonly inspectorTab: InspectorTab
+  readonly activeRoom: ActiveRoomViewState | null
+  readonly dialog: DialogState
+  readonly lastError: string | null
+}
+
+interface PendingRpc {
+  readonly resolve: (data: unknown) => void
+  readonly reject: (err: Error) => void
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
+interface PendingCmd {
+  readonly resolve: (res: CommandResultFrame) => void
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
+function emptyActiveRoom(roomId: RoomId): ActiveRoomViewState {
+  return {
+    roomId,
+    nodes: [],
+    actors: [],
+    channels: [],
+    threads: [],
+    tasks: [],
+    taskDeps: [],
+    memoryDocs: [],
+    onlineNodeIds: [],
+    agentActivities: [],
+    messagesByChannel: {},
+    lastAppliedSeq: 0,
+  }
+}
+
+function mergeMessagesSorted(existing: readonly MessageView[], incoming: readonly MessageView[]): MessageView[] {
+  const map = new Map<number, MessageView>()
+  for (const m of existing) map.set(m.seq, m)
+  for (const m of incoming) map.set(m.seq, m)
+  return [...map.values()].sort((a, b) => a.seq - b.seq)
+}
+
+/**
+ * Framework-agnostic state model over `/multiplayer/ws` (L2 §4.3):
+ * Exposes a stable `HostObservable<ClientRoomUiSnapshot>` consumed by DSH slot `inject` hooks.
+ */
+export class ClientRoomModel {
+  private snapshot: ClientRoomUiSnapshot = Object.freeze({
+    wsConnected: false,
+    localNodeId: null,
+    rooms: [],
+    bindings: [],
+    totalMentions: 0,
+    activeRoomId: null,
+    activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
+    activeThreadId: null,
+    inspectorTab: null,
+    activeRoom: null,
+    dialog: null,
+    lastError: null,
+  })
+
+  private stagingParts: BaselinePart[] = []
+  private readonly listeners = new Set<() => void>()
+  private readonly pendingRpcs = new Map<string, PendingRpc>()
+  private readonly pendingCmds = new Map<string, PendingCmd>()
+  private socket: ConnectionWebSocket | undefined
+  private reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  private disposed = false
+
+  readonly observable: HostObservable<ClientRoomUiSnapshot> = {
+    getSnapshot: () => this.snapshot,
+    subscribe: (listener) => {
+      this.listeners.add(listener)
+      return () => {
+        this.listeners.delete(listener)
+      }
+    },
+  }
+
+  constructor(
+    private readonly openSocket: (path: string) => ConnectionWebSocket,
+    opts?: { autoConnect?: boolean },
+  ) {
+    if (opts?.autoConnect ?? typeof window !== 'undefined') {
+      this.connect()
+    }
+  }
+
+  get current(): ClientRoomUiSnapshot {
+    return this.snapshot
+  }
+
+  connect(): void {
+    if (this.disposed) return
+    const ws = this.openSocket('/multiplayer/ws')
+    this.socket = ws
+
+    ws.addEventListener('open', () => {
+      this.update({ wsConnected: true })
+    })
+
+    ws.addEventListener('message', (ev) => {
+      if (typeof ev.data !== 'string') return
+      let raw: unknown
+      try {
+        raw = JSON.parse(ev.data)
+      } catch {
+        return
+      }
+      const parsed = BrowserDownstreamFrameSchema.safeParse(raw)
+      if (!parsed.success) return
+      this.handleDownstream(parsed.data)
+    })
+
+    ws.addEventListener('close', () => {
+      this.failPendingOnDisconnect('Browser WebSocket disconnected')
+      this.update({ wsConnected: false })
+      if (!this.disposed) {
+        if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer)
+        this.reconnectTimer = setTimeout(() => this.connect(), 1_000)
+      }
+    })
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer)
+    this.failPendingOnDisconnect('ClientRoomModel disposed')
+    this.socket?.close()
+    this.listeners.clear()
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI Navigation & Dialog Actions
+  // ---------------------------------------------------------------------------
+
+  selectRoom(roomId: RoomId | null): void {
+    if (this.snapshot.activeRoomId === roomId) return
+    this.stagingParts = []
+    this.update({
+      activeRoomId: roomId,
+      activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
+      activeThreadId: null,
+      activeRoom: roomId ? emptyActiveRoom(roomId) : null,
+      lastError: null,
+    })
+    this.sendRaw({ kind: 'room.set_active', roomId })
+  }
+
+  selectChannel(channelId: ChannelId): void {
+    this.update({
+      activeChannelId: channelId,
+      activeThreadId: null,
+    })
+    this.autoMarkActiveRoomRead()
+  }
+
+  selectThread(threadId: ThreadId | null): void {
+    this.update({ activeThreadId: threadId })
+    if (threadId !== null) {
+      const chId = this.snapshot.activeChannelId
+      const summary = this.snapshot.rooms.find(r => r.roomId === this.snapshot.activeRoomId)
+      if (summary && (summary.connection === 'hosting' || summary.connection === 'connected')) {
+        void this.sendRoomCommand({
+          type: 'history.page',
+          channelId: chId,
+          threadId,
+          limit: 100,
+        }).then((res) => {
+          if (res.kind === 'ack' && this.snapshot.activeRoom) {
+            const pageMsgs = (res.data as { messages?: MessageView[] } | undefined)?.messages
+            if (pageMsgs && pageMsgs.length > 0) {
+              const cur = this.snapshot.activeRoom
+              const merged = mergeMessagesSorted(cur.messagesByChannel[chId] ?? [], pageMsgs)
+              this.update({
+                activeRoom: {
+                  ...cur,
+                  messagesByChannel: { ...cur.messagesByChannel, [chId]: merged },
+                },
+              })
+            }
+          }
+        }).catch(() => {})
+      }
+    }
+  }
+
+  setInspectorTab(tab: InspectorTab): void {
+    this.update({ inspectorTab: this.snapshot.inspectorTab === tab ? null : tab })
+  }
+
+  openDialog(dialog: DialogState): void {
+    this.update({ dialog, lastError: null })
+  }
+
+  closeDialog(): void {
+    this.update({ dialog: null })
+  }
+
+  clearError(): void {
+    this.update({ lastError: null })
+  }
+
+  // ---------------------------------------------------------------------------
+  // Registry & Room RPC Actions
+  // ---------------------------------------------------------------------------
+
+  async hostRoom(input: { name: string; mode: InviteMode; relayUrl?: string }): Promise<{ roomId: RoomId; invite: string }> {
+    const res = await this.callRegistry<{ roomId: RoomId; invite: string }>({
+      kind: 'registry.host_open',
+      name: input.name,
+      mode: input.mode,
+      ...(input.relayUrl ? { relayUrl: input.relayUrl } : {}),
+    })
+    this.selectRoom(res.roomId)
+    this.openDialog({ kind: 'invite', roomId: res.roomId, latestInvite: res.invite })
+    return res
+  }
+
+  async joinRoom(input: { inviteUri: string; displayName?: string }): Promise<{ roomId: RoomId }> {
+    const res = await this.callRegistry<{ roomId: RoomId }>({
+      kind: 'registry.member_join',
+      inviteUri: input.inviteUri,
+      ...(input.displayName ? { displayName: input.displayName } : {}),
+    })
+    this.selectRoom(res.roomId)
+    this.openDialog({ kind: 'pairing', roomId: res.roomId })
+    return res
+  }
+
+  async leaveOrStopRoom(roomId: RoomId): Promise<void> {
+    await this.callRegistry({
+      kind: 'registry.room_leave_or_stop',
+      roomId,
+    })
+    if (this.snapshot.activeRoomId === roomId) {
+      const fallback = this.snapshot.rooms.find(r => r.roomId !== roomId)?.roomId ?? null
+      this.selectRoom(fallback)
+    }
+  }
+
+  async createInvite(roomId: RoomId, opts?: { maxUses?: number; ttlHours?: number }): Promise<string> {
+    const res = await this.callRegistry<{ invite: string }>({
+      kind: 'registry.invite_create',
+      roomId,
+      ...(opts?.maxUses === undefined ? {} : { maxUses: opts.maxUses }),
+      ...(opts?.ttlHours === undefined ? {} : { ttlHours: opts.ttlHours }),
+    })
+    if (this.snapshot.dialog?.kind === 'invite' && this.snapshot.dialog.roomId === roomId) {
+      this.openDialog({ kind: 'invite', roomId, latestInvite: res.invite })
+    }
+    return res.invite
+  }
+
+  async revokeInvites(roomId: RoomId, rotatePsk: boolean): Promise<void> {
+    await this.callRegistry({
+      kind: 'registry.invite_revoke',
+      roomId,
+      rotatePsk,
+    })
+    if (this.snapshot.dialog?.kind === 'invite' && this.snapshot.dialog.roomId === roomId) {
+      this.openDialog({ kind: 'invite', roomId })
+    }
+  }
+
+  async decidePairing(roomId: RoomId, nodeId: NodeId, approve: boolean): Promise<void> {
+    await this.callRegistry({
+      kind: 'registry.pairing_decide',
+      roomId,
+      nodeId,
+      approve,
+    })
+  }
+
+  async kickNode(roomId: RoomId, nodeId: NodeId): Promise<void> {
+    await this.callRegistry({
+      kind: 'registry.node_kick',
+      roomId,
+      nodeId,
+    })
+  }
+
+  async bindAgent(input: {
+    roomId: RoomId
+    handle: Handle
+    displayName: string
+    roleSummary: string
+    workspacePath: string
+    agentPreset?: string
+    dailyTokenLimit?: number
+  }): Promise<LocalAgentBinding> {
+    const res = await this.callRegistry<{ binding: LocalAgentBinding }>({
+      kind: 'registry.bind_local_agent',
+      ...input,
+    })
+    this.closeDialog()
+    return res.binding
+  }
+
+  async unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void> {
+    await this.callRegistry({
+      kind: 'registry.unbind_local_agent',
+      roomId,
+      actorId,
+    })
+  }
+
+  async ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<string> {
+    const res = await this.callRegistry<{ sessionId: string }>({
+      kind: 'registry.ensure_agent_session',
+      roomId,
+      actorId,
+    })
+    return res.sessionId
+  }
+
+  // ---------------------------------------------------------------------------
+  // Active Room Human Commands
+  // ---------------------------------------------------------------------------
+
+  findLocalHumanActor(): ActorView | undefined {
+    const room = this.snapshot.activeRoom
+    if (!room) return undefined
+    if (this.snapshot.localNodeId) {
+      const exact = room.actors.find(a => a.nodeId === this.snapshot.localNodeId && a.kind === 'human')
+      if (exact) return exact
+    }
+    const summary = this.snapshot.rooms.find(r => r.roomId === this.snapshot.activeRoomId)
+    if (!summary) return undefined
+    if (summary.role === 'captain' && room.room) {
+      return room.actors.find(a => a.nodeId === room.room!.captainNodeId && a.kind === 'human')
+    }
+    const boundForRoom = this.snapshot.bindings.find(b => b.roomId === room.roomId)
+    if (boundForRoom) {
+      const boundActor = room.actors.find(a => a.actorId === boundForRoom.actorId)
+      if (boundActor?.ownerHumanActorId) {
+        return room.actors.find(a => a.actorId === boundActor.ownerHumanActorId)
+      }
+    }
+    return room.actors.find(a => a.kind === 'human' && a.nodeId !== room.room?.captainNodeId)
+  }
+
+  async sendRoomCommand(action: CommandAction, explicitActorId?: ActorId): Promise<CommandResultFrame> {
+    const roomId = this.snapshot.activeRoomId
+    if (!roomId) {
+      throw new Error('No active room selected')
+    }
+    const actorId = explicitActorId ?? this.findLocalHumanActor()?.actorId
+    if (!actorId) {
+      throw new Error('Local human actor is not ready yet')
+    }
+    const reqId = `ui_${mintUuidV7Hex()}`
+    return await new Promise<CommandResultFrame>((resolve, reject) => {
+      if (this.socket?.readyState !== 1) {
+        reject(new Error('Host WebSocket is not connected'))
+        return
+      }
+      const timer = setTimeout(() => {
+        this.pendingCmds.delete(reqId)
+        reject(new Error('Room command timed out'))
+      }, 12_000)
+      this.pendingCmds.set(reqId, { resolve, timer })
+      this.sendRaw({
+        kind: 'room.cmd',
+        roomId,
+        frame: {
+          kind: 'cmd',
+          reqId,
+          actorId,
+          action,
+        },
+      })
+    })
+  }
+
+  async createChannel(name: string, topic?: string): Promise<void> {
+    const res = await this.sendRoomCommand({
+      type: 'channel.create',
+      name: name.trim().replace(/^#+/, '').toLowerCase() as Handle,
+      ...(topic ? { topic } : {}),
+    })
+    if (res.kind === 'err') {
+      this.update({ lastError: `${res.code}: ${res.message}` })
+      throw new Error(res.message)
+    }
+    const ch = (res.data as { channel?: ChannelView } | undefined)?.channel
+    if (ch) {
+      this.selectChannel(ch.channelId)
+    }
+  }
+
+  async sendMessage(params: {
+    bodyMd: string
+    channelId?: ChannelId
+    threadId?: ThreadId
+    replyToMessageId?: MessageId
+  }): Promise<void> {
+    const text = params.bodyMd.trim()
+    if (!text) return
+    const channelId = params.channelId ?? this.snapshot.activeChannelId
+    const res = await this.sendRoomCommand({
+      type: 'message.send',
+      channelId,
+      ...(params.threadId ? { threadId: params.threadId } : {}),
+      ...(params.replyToMessageId ? { replyToMessageId: params.replyToMessageId } : {}),
+      bodyMd: text,
+    })
+    if (res.kind === 'err') {
+      this.update({ lastError: `${res.code}: ${res.message}` })
+      throw new Error(res.message)
+    }
+    const data = res.data as { threadId?: ThreadId; seq?: number } | undefined
+    if (params.replyToMessageId && data?.threadId) {
+      this.selectThread(data.threadId)
+    }
+    if (data?.seq !== undefined && this.snapshot.activeRoomId) {
+      this.sendRaw({ kind: 'room.mark_read', roomId: this.snapshot.activeRoomId, upToSeq: data.seq })
+    }
+  }
+
+  async setThreadStatus(threadId: ThreadId, status: ThreadStatus): Promise<void> {
+    const res = await this.sendRoomCommand({
+      type: 'thread.set_status',
+      threadId,
+      status,
+    })
+    if (res.kind === 'err') {
+      this.update({ lastError: `${res.code}: ${res.message}` })
+      throw new Error(res.message)
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Downstream Frame Folding
+  // ---------------------------------------------------------------------------
+
+  private handleDownstream(frame: ReturnType<typeof BrowserDownstreamFrameSchema.parse>): void {
+    switch (frame.kind) {
+      case 'registry.snapshot': {
+        const totalMentions = frame.rooms.reduce((s, r) => s + r.mentionCount, 0)
+        const currentActiveStillExists = frame.rooms.some(r => r.roomId === this.snapshot.activeRoomId)
+        const nextActiveId = currentActiveStillExists
+          ? this.snapshot.activeRoomId
+          : (frame.rooms[0]?.roomId ?? null)
+        const switched = nextActiveId !== this.snapshot.activeRoomId
+        this.update({
+          ...(frame.localNodeId ? { localNodeId: frame.localNodeId } : {}),
+          rooms: frame.rooms,
+          bindings: frame.bindings,
+          totalMentions,
+          activeRoomId: nextActiveId,
+          ...(switched ? { activeRoom: nextActiveId ? emptyActiveRoom(nextActiveId) : null, activeThreadId: null } : {}),
+        })
+        if (switched || nextActiveId !== null) {
+          this.sendRaw({ kind: 'room.set_active', roomId: nextActiveId })
+        }
+        return
+      }
+
+      case 'registry.updated': {
+        const idx = this.snapshot.rooms.findIndex(r => r.roomId === frame.room.roomId)
+        const nextRooms = idx === -1
+          ? [...this.snapshot.rooms, frame.room]
+          : this.snapshot.rooms.map((r, i) => (i === idx ? frame.room : r))
+        const totalMentions = nextRooms.reduce((s, r) => s + r.mentionCount, 0)
+        // Auto-close member pairing dialog once `connection` moves from `waiting_pairing` to `connected`!
+        const nextDialog =
+          this.snapshot.dialog?.kind === 'pairing'
+          && this.snapshot.dialog.roomId === frame.room.roomId
+          && frame.room.role === 'member'
+          && frame.room.connection === 'connected'
+            ? null
+            : this.snapshot.dialog
+        this.update({ rooms: nextRooms, totalMentions, dialog: nextDialog })
+        if (this.snapshot.activeRoomId === null && nextRooms.length === 1) {
+          this.selectRoom(frame.room.roomId)
+        }
+        return
+      }
+
+      case 'bindings.updated': {
+        this.update({ bindings: frame.bindings })
+        return
+      }
+
+      case 'registry.result': {
+        const pending = this.pendingRpcs.get(frame.reqId)
+        if (!pending) return
+        clearTimeout(pending.timer)
+        this.pendingRpcs.delete(frame.reqId)
+        if (frame.ok) {
+          pending.resolve(frame.data)
+        } else {
+          this.update({ lastError: frame.error })
+          pending.reject(new Error(frame.error))
+        }
+        return
+      }
+
+      case 'room.cmd_result': {
+        const pending = this.pendingCmds.get(frame.result.reqId)
+        if (!pending) return
+        clearTimeout(pending.timer)
+        this.pendingCmds.delete(frame.result.reqId)
+        pending.resolve(frame.result)
+        return
+      }
+
+      case 'room.sync': {
+        if (frame.roomId !== this.snapshot.activeRoomId) return
+        this.applySyncFrame(frame.roomId, frame.payload)
+        return
+      }
+
+      case 'room.push': {
+        if (frame.roomId !== this.snapshot.activeRoomId) return
+        this.applyPushFrame(frame.roomId, frame.payload)
+        return
+      }
+    }
+  }
+
+  private applySyncFrame(roomId: RoomId, payload: SyncFrame): void {
+    switch (payload.kind) {
+      case 'sync.hello':
+        return
+      case 'sync.baseline_chunk':
+        if (payload.index === 0) this.stagingParts = []
+        this.stagingParts.push(payload.part)
+        return
+      case 'sync.baseline_end': {
+        let next = emptyActiveRoom(roomId)
+        const messagesByChannel: Record<string, MessageView[]> = {}
+        const nodes: NodeView[] = []
+        const actors: ActorView[] = []
+        const channels: ChannelView[] = []
+        const threads: ThreadView[] = []
+        const tasks: TaskView[] = []
+        const taskDeps: TaskDepView[] = []
+        const memoryDocs: MemoryDocView[] = []
+        let roomMeta: RoomMetaView | undefined
+
+        for (const part of this.stagingParts.splice(0)) {
+          if (part.type === 'room') {
+            roomMeta = part.room
+            nodes.push(...part.nodes)
+            actors.push(...part.actors)
+          } else if (part.type === 'channels') {
+            channels.push(...part.channels)
+            threads.push(...part.threads)
+          } else if (part.type === 'messages') {
+            messagesByChannel[part.channelId] = mergeMessagesSorted(
+              messagesByChannel[part.channelId] ?? [],
+              part.messages,
+            )
+          } else if (part.type === 'tasks') {
+            tasks.push(...part.tasks.filter(t => t.status !== 'deleted'))
+            taskDeps.push(...part.deps)
+          } else if (part.type === 'memory') {
+            memoryDocs.push(...part.docs)
+          }
+        }
+
+        next = {
+          roomId,
+          ...(roomMeta ? { room: roomMeta } : {}),
+          nodes,
+          actors,
+          channels,
+          threads,
+          tasks,
+          taskDeps,
+          memoryDocs,
+          onlineNodeIds: this.snapshot.activeRoom?.onlineNodeIds ?? [],
+          agentActivities: this.snapshot.activeRoom?.agentActivities ?? [],
+          messagesByChannel,
+          lastAppliedSeq: payload.atSeq,
+        }
+        const validChannel = channels.some(c => c.channelId === this.snapshot.activeChannelId)
+          ? this.snapshot.activeChannelId
+          : (channels[0]?.channelId ?? DEFAULT_GENERAL_CHANNEL_ID)
+        this.update({ activeRoom: next, activeChannelId: validChannel })
+        this.autoMarkActiveRoomRead()
+        return
+      }
+      case 'sync.catchup_done':
+        if (this.snapshot.activeRoom) {
+          this.update({
+            activeRoom: {
+              ...this.snapshot.activeRoom,
+              lastAppliedSeq: Math.max(this.snapshot.activeRoom.lastAppliedSeq, payload.headSeq),
+            },
+          })
+          this.autoMarkActiveRoomRead()
+        }
+        return
+    }
+  }
+
+  private applyPushFrame(roomId: RoomId, payload: PushFrame): void {
+    const cur = this.snapshot.activeRoom ?? emptyActiveRoom(roomId)
+    if (payload.kind === 'wake') return
+
+    if (payload.kind === 'ephemeral') {
+      const st = payload.state
+      if (st.type === 'presence') {
+        this.update({ activeRoom: { ...cur, onlineNodeIds: st.onlineNodeIds } })
+      } else if (st.type === 'agent.activity') {
+        const filtered = cur.agentActivities.filter(a => a.actorId !== st.actorId)
+        const nextActs = st.phase === 'idle' ? filtered : [...filtered, st]
+        this.update({ activeRoom: { ...cur, agentActivities: nextActs } })
+      }
+      return
+    }
+
+    // `payload.kind === 'evt'`
+    const next = this.foldEvent(cur, payload.seq, payload.event)
+    this.update({ activeRoom: next })
+    this.autoMarkActiveRoomRead()
+  }
+
+  private foldEvent(cur: ActiveRoomViewState, seq: number, ev: DomainEvent): ActiveRoomViewState {
+    switch (ev.type) {
+      case 'room.updated':
+        return { ...cur, room: ev.room, lastAppliedSeq: seq }
+      case 'node.upserted': {
+        const nodes = cur.nodes.some(n => n.nodeId === ev.node.nodeId)
+          ? cur.nodes.map(n => (n.nodeId === ev.node.nodeId ? ev.node : n))
+          : [...cur.nodes, ev.node]
+        return { ...cur, nodes, lastAppliedSeq: seq }
+      }
+      case 'actor.upserted': {
+        const actors = cur.actors.some(a => a.actorId === ev.actor.actorId)
+          ? cur.actors.map(a => (a.actorId === ev.actor.actorId ? ev.actor : a))
+          : [...cur.actors, ev.actor]
+        return { ...cur, actors, lastAppliedSeq: seq }
+      }
+      case 'channel.upserted': {
+        const channels = cur.channels.some(c => c.channelId === ev.channel.channelId)
+          ? cur.channels.map(c => (c.channelId === ev.channel.channelId ? ev.channel : c))
+          : [...cur.channels, ev.channel]
+        return { ...cur, channels, lastAppliedSeq: seq }
+      }
+      case 'thread.upserted': {
+        const threads = cur.threads.some(t => t.threadId === ev.thread.threadId)
+          ? cur.threads.map(t => (t.threadId === ev.thread.threadId ? ev.thread : t))
+          : [...cur.threads, ev.thread]
+        return { ...cur, threads, lastAppliedSeq: seq }
+      }
+      case 'message.posted': {
+        const chId = ev.message.channelId
+        const prevMsgs = cur.messagesByChannel[chId] ?? []
+        const nextMsgs = mergeMessagesSorted(prevMsgs, [ev.message])
+        let threads = cur.threads
+        if (ev.thread) {
+          threads = threads.some(t => t.threadId === ev.thread!.threadId)
+            ? threads.map(t => (t.threadId === ev.thread!.threadId ? ev.thread! : t))
+            : [...threads, ev.thread]
+        }
+        return {
+          ...cur,
+          threads,
+          messagesByChannel: {
+            ...cur.messagesByChannel,
+            [chId]: nextMsgs,
+          },
+          lastAppliedSeq: seq,
+        }
+      }
+      case 'task.upserted': {
+        const tasks = ev.task.status === 'deleted'
+          ? cur.tasks.filter(t => t.taskId !== ev.task.taskId)
+          : cur.tasks.some(t => t.taskId === ev.task.taskId)
+            ? cur.tasks.map(t => (t.taskId === ev.task.taskId ? ev.task : t))
+            : [...cur.tasks, ev.task]
+        const otherDeps = cur.taskDeps.filter(d => d.taskId !== ev.task.taskId)
+        const taskDeps = ev.task.status === 'deleted' ? otherDeps : [...otherDeps, ...ev.deps]
+        return { ...cur, tasks, taskDeps, lastAppliedSeq: seq }
+      }
+      case 'memory.upserted': {
+        const memoryDocs = cur.memoryDocs.some(d => d.docSlug === ev.doc.docSlug)
+          ? cur.memoryDocs.map(d => (d.docSlug === ev.doc.docSlug ? ev.doc : d))
+          : [...cur.memoryDocs, ev.doc]
+        return { ...cur, memoryDocs, lastAppliedSeq: seq }
+      }
+    }
+  }
+
+  private autoMarkActiveRoomRead(): void {
+    const active = this.snapshot.activeRoom
+    if (active && active.lastAppliedSeq > 0) {
+      this.sendRaw({
+        kind: 'room.mark_read',
+        roomId: active.roomId,
+        upToSeq: active.lastAppliedSeq,
+      })
+    }
+  }
+
+  private async callRegistry<T = unknown>(
+    payload: { readonly kind: BrowserUpstreamFrame['kind']; readonly [key: string]: unknown },
+  ): Promise<T> {
+    const reqId = `reg_${mintUuidV7Hex()}`
+    return await new Promise<T>((resolve, reject) => {
+      if (this.socket?.readyState !== 1) {
+        const err = new Error('Host WebSocket is not connected')
+        this.update({ lastError: err.message })
+        reject(err)
+        return
+      }
+      const timer = setTimeout(() => {
+        this.pendingRpcs.delete(reqId)
+        const err = new Error(`Registry request ${payload.kind} timed out`)
+        this.update({ lastError: err.message })
+        reject(err)
+      }, 12_000)
+      this.pendingRpcs.set(reqId, {
+        resolve: d => resolve(d as T),
+        reject,
+        timer,
+      })
+      this.sendRaw({ ...payload, reqId } as unknown as BrowserUpstreamFrame)
+    })
+  }
+
+  private failPendingOnDisconnect(reason: string): void {
+    for (const [, p] of this.pendingRpcs) {
+      clearTimeout(p.timer)
+      p.reject(new Error(reason))
+    }
+    this.pendingRpcs.clear()
+    for (const [, p] of this.pendingCmds) {
+      clearTimeout(p.timer)
+      p.resolve({ kind: 'err', reqId: 'disconnected', code: 'FORBIDDEN', message: reason })
+    }
+    this.pendingCmds.clear()
+  }
+
+  private sendRaw(frame: BrowserUpstreamFrame): void {
+    if (this.socket?.readyState === 1) {
+      this.socket.send(JSON.stringify(frame))
+    }
+  }
+
+  private update(patch: Partial<ClientRoomUiSnapshot>): void {
+    this.snapshot = Object.freeze({ ...this.snapshot, ...patch })
+    for (const listener of [...this.listeners]) {
+      listener()
+    }
+  }
+}
