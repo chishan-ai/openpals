@@ -158,8 +158,9 @@ describe('M3a local storage & member MirrorStore (T1)', () => {
       })
       expect(stripSeen(mirrorCanonical(mirror))).toEqual(stripSeen(canonical(hub.baseline().parts)))
 
-      // Deleted tasks are hidden by default
+      // Deleted tasks are hidden by default; #general (created first) is ordered before #api
       expect(mirror.listTasks().map(t => t.taskId)).toEqual(['task-1'])
+      expect(mirror.listChannels().map(c => c.name)).toEqual(['general', 'api'])
       expect(mirror.getActorByHandle('b1-api')?.enabled).toBe(false)
     } finally {
       mirror.close()
@@ -177,16 +178,29 @@ describe('M3a local storage & member MirrorStore (T1)', () => {
       const snap = hub.baseline({ maxChunkBytes: 4 * 1024 })
       expect(snap.parts.length).toBeGreaterThan(3)
 
-      mirror.applyBaselineChunk(snap.atSeq, 0, snap.parts[0]!)
-      expect(() => mirror.applyBaselineChunk(snap.atSeq, 2, snap.parts[2]!)).toThrow(MirrorBaselineError)
-      expect(() => mirror.finishBaseline(snap.atSeq, snap.parts.length)).toThrow(MirrorBaselineError)
-      expect(() => mirror.applyEvent(1, { type: 'room.updated', room: hub.roomMeta })).toThrow(MirrorBaselineError)
-      expect(mirror.lastAppliedSeq).toBe(0) // interrupted snapshot never advances the cursor
-
-      // Restart baseline from index 0 (wipes partial state), complete it
+      // Seed an initial valid baseline so we can verify interrupted re-sync preserves existing offline data!
       applyBaseline(mirror, hub, { maxChunkBytes: 4 * 1024 })
       const base = hub.headSeq()
       expect(mirror.lastAppliedSeq).toBe(base)
+      expect(mirror.listMessages({ channelId: DEFAULT_GENERAL_CHANNEL_ID, limit: 50 }).messages).toHaveLength(30)
+
+      cmd(cap.nodeId, alice.actorId, { type: 'message.send', channelId: DEFAULT_GENERAL_CHANNEL_ID, bodyMd: 'after-base' })
+      const snap2 = hub.baseline({ maxChunkBytes: 4 * 1024 })
+      expect(snap2.parts.length).toBeGreaterThan(3)
+
+      // Start second baseline and drop mid-way: existing offline messages & `lastAppliedSeq` remain 100% intact!
+      mirror.applyBaselineChunk(snap2.atSeq, 0, snap2.parts[0]!)
+      expect(() => mirror.applyBaselineChunk(snap2.atSeq, 2, snap2.parts[2]!)).toThrow(MirrorBaselineError)
+      expect(() => mirror.finishBaseline(snap2.atSeq, snap2.parts.length)).toThrow(MirrorBaselineError)
+      expect(() => mirror.applyEvent(base + 1, { type: 'room.updated', room: hub.roomMeta })).toThrow(MirrorBaselineError)
+      expect(mirror.lastAppliedSeq).toBe(base)
+      expect(mirror.listMessages({ channelId: DEFAULT_GENERAL_CHANNEL_ID, limit: 50 }).messages).toHaveLength(30)
+      mirror.abortBaseline()
+
+      // Restart baseline from index 0 and complete it atomically
+      applyBaseline(mirror, hub, { maxChunkBytes: 4 * 1024 })
+      const base2 = hub.headSeq()
+      expect(mirror.lastAppliedSeq).toBe(base2)
 
       const live: Array<{ seq: number; event: Parameters<MirrorStore['applyEvent']>[1] }> = []
       hub.onCommitted(b => live.push(...b.events))
@@ -201,12 +215,12 @@ describe('M3a local storage & member MirrorStore (T1)', () => {
         }
       })()
       expect(gap).toBeInstanceOf(MirrorSeqGapError)
-      expect(gap).toMatchObject({ expectedSeq: base + 1, gotSeq: base + 2 })
+      expect(gap).toMatchObject({ expectedSeq: base2 + 1, gotSeq: base2 + 2 })
 
       mirror.applyEvent(live[0]!.seq, live[0]!.event)
       expect(() => mirror.applyEvent(live[0]!.seq, live[0]!.event)).toThrow(MirrorSeqGapError) // duplicate
       mirror.applyEvent(live[1]!.seq, live[1]!.event)
-      expect(mirror.lastAppliedSeq).toBe(base + 2)
+      expect(mirror.lastAppliedSeq).toBe(base2 + 2)
     } finally {
       mirror.close()
       hub.close()
@@ -308,6 +322,12 @@ describe('M3a local storage & member MirrorStore (T1)', () => {
     expect(Buffer.from(secrets!.psk).equals(Buffer.from(psk))).toBe(true)
     expect(statSync(join(roomDir(base, 'room_pay'), 'secrets.json')).mode & 0o777).toBe(0o600)
     expect(statSync(roomDir(base, 'room_pay')).mode & 0o777).toBe(0o700)
+    expect(() => writeRoomSecrets(base, { roomId: 'room_pay' as RoomId, psk: new Uint8Array(16), relayDoorToken: 'door-token-0123456789' }))
+      .toThrow(LocalFileError)
+    atomicWriteJson(join(roomDir(base, 'room_pay'), 'secrets.json'), {
+      v: 1, roomId: 'room_pay', pskB64: 'YWJj', relayDoorToken: 'door-token-0123456789',
+    })
+    expect(() => readRoomSecrets(base, 'room_pay' as RoomId)).toThrow(LocalFileError)
     expect(() => roomDir(base, '../outside')).toThrow(LocalFileError)
     expect(readRoomSecrets(base, 'room_none' as RoomId)).toBeUndefined()
 

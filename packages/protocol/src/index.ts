@@ -5,7 +5,6 @@ export * from './views.js'
 export * from './events.js'
 export * from './frames.js'
 export * from './invite.js'
-export * from './local-files.js'
 
 // ============================================================================
 // Temporary P0 Compatibility Frames (retained through M5b, retired in M6a/M7

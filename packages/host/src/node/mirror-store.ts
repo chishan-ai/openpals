@@ -42,7 +42,9 @@ CREATE TABLE IF NOT EXISTS mirror_meta (
 CREATE TABLE IF NOT EXISTS room_meta (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS nodes (node_id TEXT PRIMARY KEY, json TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS actors (actor_id TEXT PRIMARY KEY, handle TEXT NOT NULL, json TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS idx_mirror_actors_handle ON actors(handle);
 CREATE TABLE IF NOT EXISTS channels (channel_id TEXT PRIMARY KEY, name TEXT NOT NULL, json TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS idx_mirror_channels_name ON channels(name);
 CREATE TABLE IF NOT EXISTS threads (thread_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, json TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS messages (
   seq                INTEGER PRIMARY KEY,
@@ -64,6 +66,10 @@ END;
 CREATE TRIGGER IF NOT EXISTS mirror_messages_ad AFTER DELETE ON messages BEGIN
   INSERT INTO messages_fts(messages_fts, rowid, body_md) VALUES ('delete', old.seq, old.body_md);
 END;
+CREATE TRIGGER IF NOT EXISTS mirror_messages_au AFTER UPDATE OF body_md ON messages BEGIN
+  INSERT INTO messages_fts(messages_fts, rowid, body_md) VALUES ('delete', old.seq, old.body_md);
+  INSERT INTO messages_fts(rowid, body_md) VALUES (new.seq, new.body_md);
+END;
 CREATE TABLE IF NOT EXISTS tasks (task_id TEXT PRIMARY KEY, status TEXT NOT NULL, json TEXT NOT NULL) STRICT;
 CREATE TABLE IF NOT EXISTS task_deps (
   task_id TEXT NOT NULL, depends_on_task_id TEXT NOT NULL, PRIMARY KEY (task_id, depends_on_task_id)
@@ -71,7 +77,7 @@ CREATE TABLE IF NOT EXISTS task_deps (
 CREATE TABLE IF NOT EXISTS memory_docs (doc_slug TEXT PRIMARY KEY, json TEXT NOT NULL) STRICT;
 `
 
-const BUSINESS_TABLES = ['room_meta', 'nodes', 'actors', 'channels', 'threads', 'messages', 'tasks', 'task_deps', 'memory_docs']
+const BUSINESS_TABLES_NON_FTS = ['room_meta', 'nodes', 'actors', 'channels', 'threads', 'tasks', 'task_deps', 'memory_docs']
 
 export class MirrorSeqGapError extends Error {
   override readonly name = 'MirrorSeqGapError'
@@ -94,7 +100,7 @@ function parseRows<T>(rows: unknown[]): T[] {
 }
 
 export class MirrorStore {
-  private baselineInProgress: { atSeq: number; nextIndex: number } | undefined
+  private stagedBaseline: { atSeq: number; parts: BaselinePart[] } | undefined
   private closed = false
 
   private constructor(private readonly db: DatabaseSync, readonly roomId: RoomId, readonly path: string) {}
@@ -124,39 +130,54 @@ export class MirrorStore {
   }
 
   // ---------------------------------------------------------------------------
-  // Baseline (L1 §5.2): index 0 wipes old tables; later chunks merge; `lastAppliedSeq`
-  // only advances at `finishBaseline`, so an interrupted snapshot forces a fresh one.
+  // Baseline (L1 v6.5 §5.2): stage chunks in memory; swap all tables + `lastAppliedSeq`
+  // atomically inside `finishBaseline` so an interrupted snapshot leaves the existing
+  // offline mirror 100% intact.
   // ---------------------------------------------------------------------------
 
   applyBaselineChunk(atSeq: number, index: number, part: BaselinePart): void {
     if (index === 0) {
-      this.tx(() => {
-        for (const t of BUSINESS_TABLES) this.db.exec(`DELETE FROM ${t}`)
-        this.db.prepare('UPDATE mirror_meta SET last_applied_seq = 0 WHERE id = 1').run()
-        this.applyPart(part)
-      })
-      this.baselineInProgress = { atSeq, nextIndex: 1 }
+      this.stagedBaseline = { atSeq, parts: [part] }
       return
     }
-    const progress = this.baselineInProgress
-    if (!progress || progress.atSeq !== atSeq || progress.nextIndex !== index) {
+    const staged = this.stagedBaseline
+    if (!staged || staged.atSeq !== atSeq || staged.parts.length !== index) {
       throw new MirrorBaselineError(
-        `Out-of-order baseline chunk ${index}@${atSeq} (expected ${progress?.nextIndex ?? 0}@${progress?.atSeq ?? '?'})`,
+        `Out-of-order baseline chunk ${index}@${atSeq} (expected ${staged?.parts.length ?? 0}@${staged?.atSeq ?? '?'})`,
       )
     }
-    this.tx(() => this.applyPart(part))
-    progress.nextIndex++
+    staged.parts.push(part)
   }
 
   finishBaseline(atSeq: number, totalChunks: number): void {
-    const progress = this.baselineInProgress
-    if (!progress || progress.atSeq !== atSeq || progress.nextIndex !== totalChunks) {
+    const staged = this.stagedBaseline
+    if (!staged || staged.atSeq !== atSeq || staged.parts.length !== totalChunks || totalChunks === 0) {
       throw new MirrorBaselineError(
-        `Incomplete baseline: received ${progress?.nextIndex ?? 0}/${totalChunks} chunks at seq ${atSeq}`,
+        `Incomplete baseline: received ${staged?.parts.length ?? 0}/${totalChunks} chunks at seq ${atSeq}`,
       )
     }
-    this.db.prepare('UPDATE mirror_meta SET last_applied_seq = ? WHERE id = 1').run(atSeq)
-    this.baselineInProgress = undefined
+    this.tx(() => {
+      for (const t of BUSINESS_TABLES_NON_FTS) this.db.exec(`DELETE FROM ${t}`)
+      // Bulk clear messages without firing per-row FTS delete triggers, then rebuild empty FTS index
+      this.db.exec('DROP TRIGGER IF EXISTS mirror_messages_ad')
+      this.db.exec('DELETE FROM messages')
+      this.db.exec("INSERT INTO messages_fts(messages_fts) VALUES ('delete-all')")
+      this.db.exec(`
+        CREATE TRIGGER mirror_messages_ad AFTER DELETE ON messages BEGIN
+          INSERT INTO messages_fts(messages_fts, rowid, body_md) VALUES ('delete', old.seq, old.body_md);
+        END
+      `)
+      for (const part of staged.parts) {
+        this.applyPart(part)
+      }
+      this.db.prepare('UPDATE mirror_meta SET last_applied_seq = ? WHERE id = 1').run(atSeq)
+    })
+    this.stagedBaseline = undefined
+  }
+
+  /** Discard an unfinished baseline staging buffer (e.g. when a connection drops mid-snapshot). */
+  abortBaseline(): void {
+    this.stagedBaseline = undefined
   }
 
   private applyPart(part: BaselinePart): void {
@@ -193,7 +214,7 @@ export class MirrorStore {
   // ---------------------------------------------------------------------------
 
   applyEvent(seq: number, event: DomainEvent): void {
-    if (this.baselineInProgress) {
+    if (this.stagedBaseline) {
       throw new MirrorBaselineError('Cannot apply live events while a baseline snapshot is in progress')
     }
     const expected = this.lastAppliedSeq + 1
@@ -224,7 +245,7 @@ export class MirrorStore {
   }
 
   // ---------------------------------------------------------------------------
-  // Offline-capable queries
+  // Offline-capable queries (orderings aligned with RoomHub)
   // ---------------------------------------------------------------------------
 
   getRoom(): RoomMetaView | undefined {
@@ -233,11 +254,11 @@ export class MirrorStore {
   }
 
   listNodes(): NodeView[] {
-    return parseRows(this.db.prepare('SELECT json FROM nodes ORDER BY node_id').all())
+    return parseRows(this.db.prepare("SELECT json FROM nodes ORDER BY json_extract(json, '$.joinedAt') ASC, node_id ASC").all())
   }
 
   listActors(): ActorView[] {
-    return parseRows(this.db.prepare('SELECT json FROM actors ORDER BY handle').all())
+    return parseRows(this.db.prepare("SELECT json FROM actors ORDER BY json_extract(json, '$.createdAt') ASC, actor_id ASC").all())
   }
 
   getActorByHandle(handle: string): ActorView | undefined {
@@ -246,7 +267,7 @@ export class MirrorStore {
   }
 
   listChannels(): ChannelView[] {
-    return parseRows(this.db.prepare('SELECT json FROM channels ORDER BY name').all())
+    return parseRows(this.db.prepare("SELECT json FROM channels ORDER BY json_extract(json, '$.createdAt') ASC, channel_id ASC").all())
   }
 
   getChannelByName(name: string): ChannelView | undefined {
@@ -256,8 +277,10 @@ export class MirrorStore {
 
   listThreads(channelId?: ChannelId): ThreadView[] {
     const rows = channelId === undefined
-      ? this.db.prepare('SELECT json FROM threads ORDER BY thread_id').all()
-      : this.db.prepare('SELECT json FROM threads WHERE channel_id = ? ORDER BY thread_id').all(channelId)
+      ? this.db.prepare("SELECT json FROM threads ORDER BY json_extract(json, '$.lastMessageAt') DESC, thread_id ASC").all()
+      : this.db.prepare(
+          "SELECT json FROM threads WHERE channel_id = ? ORDER BY json_extract(json, '$.lastMessageAt') DESC, thread_id ASC",
+        ).all(channelId)
     return parseRows(rows)
   }
 
@@ -411,7 +434,6 @@ export class MirrorStore {
   }
 
   private upsertMessage(m: MessageView): void {
-    // Messages are immutable in P1: ignore duplicates (re-sent baselines, cached history pages)
     this.db
       .prepare(`
         INSERT OR IGNORE INTO messages (seq, message_id, channel_id, thread_id, sender_actor_id, body_md, mentions_json, json)

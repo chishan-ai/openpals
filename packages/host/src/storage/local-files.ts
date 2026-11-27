@@ -1,19 +1,73 @@
 import { randomBytes } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import {
-  IdentityFileSchema,
+  InviteModeSchema,
+  NodeIdSchema,
+  NodeRoleSchema,
   RoomIdSchema,
-  RoomRegistryEntrySchema,
-  RoomRegistryFileSchema,
-  RoomSecretsFileSchema,
   base64UrlToBytes,
   bytesToBase64Url,
   type RoomId,
-  type RoomRegistryEntry,
-  type RoomSecretsFile,
 } from '@dsh-multiplayer/protocol'
 import { generateNodeIdentity, restoreNodeIdentity, type NodeIdentity } from '@dsh-multiplayer/protocol/node'
+import { z } from 'zod'
+
+const Base64UrlSchema = z.string().regex(/^[A-Za-z0-9_-]+$/).max(4096)
+
+/** `$DSH_HOME/multiplayer/identity.json` (0600, L1 §2). */
+export const IdentityFileSchema = z.object({
+  v: z.literal(1),
+  nodeId: NodeIdSchema,
+  publicKeyB64: Base64UrlSchema,
+  privateKeyPkcs8B64: Base64UrlSchema,
+  createdAt: z.number().int().nonnegative(),
+})
+export type IdentityFile = z.infer<typeof IdentityFileSchema>
+
+/** One hosted or joined room in `rooms_registry.json` (L1 v6.5 §2). */
+export const RoomRegistryEntrySchema = z.object({
+  roomId: RoomIdSchema,
+  roomName: z.string().min(1).max(120),
+  role: NodeRoleSchema,
+  mode: InviteModeSchema,
+  /** `host[:port]` of the hub-worker (direct/tunnel) or blind relay (relay). */
+  authority: z.string().min(1).max(300),
+  tls: z.boolean().default(false),
+  captainPubKeyB64: Base64UrlSchema,
+  relayDoorToken: z.string().min(1).max(128).optional(),
+  autoConnect: z.boolean(),
+  lastReadSeq: z.number().int().nonnegative(),
+  lastHostedAt: z.number().int().nonnegative().optional(),
+})
+export type RoomRegistryEntry = z.infer<typeof RoomRegistryEntrySchema>
+
+export const RoomRegistryFileSchema = z.object({
+  v: z.literal(1),
+  rooms: z.array(RoomRegistryEntrySchema),
+})
+export type RoomRegistryFile = z.infer<typeof RoomRegistryFileSchema>
+
+/** Captain-only `rooms/<roomId>/secrets.json` (0600, L1 §2). */
+export const RoomSecretsFileSchema = z.object({
+  v: z.literal(1),
+  roomId: RoomIdSchema,
+  pskB64: Base64UrlSchema,
+  relayDoorToken: z.string().min(1).max(128),
+  relayHostToken: z.string().min(16).max(128).optional(),
+})
+export type RoomSecretsFile = z.infer<typeof RoomSecretsFileSchema>
 
 interface SafeParser<T> {
   safeParse(input: unknown): { success: true; data: T } | { success: false; error: { message: string } }
@@ -23,20 +77,21 @@ export class LocalFileError extends Error {
   override readonly name = 'LocalFileError'
 }
 
-/** Create `dir` (and parents) with `0700`. */
+/** Create `dir` (and parents) and enforce `0700` even if `dir` already existed. */
 export function ensurePrivateDir(dir: string): void {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
 }
 
 /**
- * Crash-safe JSON write: temp file (`0600`) in the same directory → `fsync` → atomic `rename`.
- * A crash mid-write leaves the previous file intact.
+ * Crash-safe JSON write: exclusive temp file (`wx`, `0600`) in the same directory -> `fsync` -> atomic `rename`.
  */
 export function atomicWriteJson(path: string, data: unknown): void {
   ensurePrivateDir(dirname(path))
-  const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
-  const fd = openSync(tmp, 'w', 0o600)
+  const tmp = `${path}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`
+  const fd = openSync(tmp, 'wx', 0o600)
   try {
+    chmodSync(tmp, 0o600)
     writeSync(fd, `${JSON.stringify(data, null, 2)}\n`)
     fsyncSync(fd)
   } finally {
@@ -92,7 +147,7 @@ export function loadOrCreateIdentity(baseDir: string, nowMs = Date.now()): NodeI
   return identity
 }
 
-/** `rooms_registry.json`: every hosted or joined room on this machine (L1 v6.4 §2). */
+/** `rooms_registry.json`: every hosted or joined room on this machine (L1 v6.5 §2). */
 export class RoomRegistryStore {
   readonly path: string
   private entries = new Map<RoomId, RoomRegistryEntry>()
@@ -153,6 +208,9 @@ export interface RoomSecrets {
 }
 
 export function writeRoomSecrets(baseDir: string, secrets: RoomSecrets): void {
+  if (secrets.psk.byteLength !== 32) {
+    throw new LocalFileError(`Room PSK must be 32 bytes, got ${secrets.psk.byteLength}`)
+  }
   const file: RoomSecretsFile = {
     v: 1,
     roomId: secrets.roomId,
@@ -169,9 +227,18 @@ export function readRoomSecrets(baseDir: string, roomId: RoomId): RoomSecrets | 
   if (file.roomId !== roomId) {
     throw new LocalFileError(`secrets.json roomId ${file.roomId} does not match directory ${roomId}`)
   }
+  let psk: Uint8Array
+  try {
+    psk = base64UrlToBytes(file.pskB64)
+  } catch (err) {
+    throw new LocalFileError(`Corrupted PSK encoding in secrets.json: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  if (psk.byteLength !== 32) {
+    throw new LocalFileError(`Corrupted PSK in secrets.json: expected 32 bytes, got ${psk.byteLength}`)
+  }
   return {
     roomId: file.roomId,
-    psk: base64UrlToBytes(file.pskB64),
+    psk,
     relayDoorToken: file.relayDoorToken,
     ...(file.relayHostToken === undefined ? {} : { relayHostToken: file.relayHostToken }),
   }

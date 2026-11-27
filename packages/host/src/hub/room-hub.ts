@@ -2,11 +2,13 @@ import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname, extname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
+  ActorIdSchema,
   BASELINE_CHANNEL_MESSAGE_LIMIT,
   ClientEphemeralFrameSchema,
   CommandActionSchema,
   CommandFrameSchema,
   DEFAULT_GENERAL_CHANNEL_ID,
+  HandleSchema,
   MAX_BASELINE_CHUNK_BYTES,
   MAX_EVENT_PAYLOAD_BYTES,
   createActorId,
@@ -218,6 +220,23 @@ function splitBaselinePartToFit(
   }
   switch (part.type) {
     case 'room': {
+      if (part.nodes.length > 1 && part.nodes.length >= part.actors.length) {
+        const mid = Math.floor(part.nodes.length / 2)
+        return [
+          ...splitBaselinePartToFit(atSeq, startIdx, {
+            type: 'room',
+            room: part.room,
+            nodes: part.nodes.slice(0, mid),
+            actors: [],
+          }, maxBytes),
+          ...splitBaselinePartToFit(atSeq, startIdx + 1, {
+            type: 'room',
+            room: part.room,
+            nodes: part.nodes.slice(mid),
+            actors: part.actors,
+          }, maxBytes),
+        ]
+      }
       if (part.actors.length <= 1) return [part]
       const mid = Math.floor(part.actors.length / 2)
       return [
@@ -236,6 +255,21 @@ function splitBaselinePartToFit(
       ]
     }
     case 'channels': {
+      if (part.channels.length > 1 && part.channels.length >= part.threads.length) {
+        const mid = Math.floor(part.channels.length / 2)
+        return [
+          ...splitBaselinePartToFit(atSeq, startIdx, {
+            type: 'channels',
+            channels: part.channels.slice(0, mid),
+            threads: [],
+          }, maxBytes),
+          ...splitBaselinePartToFit(atSeq, startIdx + 1, {
+            type: 'channels',
+            channels: part.channels.slice(mid),
+            threads: part.threads,
+          }, maxBytes),
+        ]
+      }
       if (part.threads.length <= 1) return [part]
       const mid = Math.floor(part.threads.length / 2)
       return [
@@ -648,8 +682,37 @@ export class RoomHub {
     enabled?: boolean
   }): ActorView {
     const nowMs = this.now()
+    if (opts.actorId !== undefined && !ActorIdSchema.safeParse(opts.actorId).success) {
+      throw new HubCommandFailure('VALIDATION_FAILED', `Invalid resident actorId: ${String(opts.actorId)}`)
+    }
+    if (!HandleSchema.safeParse(opts.handle).success) {
+      throw new HubCommandFailure('VALIDATION_FAILED', `Invalid resident handle: ${String(opts.handle)}`)
+    }
+    const displayName = typeof opts.displayName === 'string' ? opts.displayName.trim() : ''
+    if (displayName.length === 0 || displayName.length > 80) {
+      throw new HubCommandFailure('VALIDATION_FAILED', 'Resident displayName must be 1..80 non-whitespace chars')
+    }
+    if (typeof opts.roleSummary !== 'string' || opts.roleSummary.length > 500) {
+      throw new HubCommandFailure('VALIDATION_FAILED', 'Resident roleSummary must be <= 500 chars')
+    }
+    if (
+      opts.capabilities !== undefined
+      && (!Array.isArray(opts.capabilities)
+        || opts.capabilities.length > 32
+        || opts.capabilities.some(c => typeof c !== 'string' || c.length < 1 || c.length > 64))
+    ) {
+      throw new HubCommandFailure('VALIDATION_FAILED', 'Invalid resident capabilities list')
+    }
+    if (
+      opts.residentDailyTokens !== undefined
+      && (!Number.isInteger(opts.residentDailyTokens) || opts.residentDailyTokens <= 0)
+    ) {
+      throw new HubCommandFailure('VALIDATION_FAILED', 'residentDailyTokens must be a positive integer')
+    }
+
     const captainNodeId = this.roomMeta.captainNodeId
     const targetId = opts.actorId ?? createActorId(nowMs)
+    const enabledBool = opts.enabled ?? true
     let actor!: ActorView
     let seq = 0
 
@@ -672,7 +735,7 @@ export class RoomHub {
         .run('actor.upserted', targetId, '{}', nowMs)
       seq = Number(seqRes.lastInsertRowid)
 
-      const enabledInt = (opts.enabled ?? true) ? 1 : 0
+      const enabledInt = enabledBool ? 1 : 0
       if (!existing) {
         this.db
           .prepare(`
@@ -685,7 +748,7 @@ export class RoomHub {
             targetId,
             captainNodeId,
             opts.handle,
-            opts.displayName.trim(),
+            displayName,
             opts.roleSummary,
             JSON.stringify(opts.capabilities ?? []),
             enabledInt,
@@ -702,7 +765,7 @@ export class RoomHub {
           `)
           .run(
             opts.handle,
-            opts.displayName.trim(),
+            displayName,
             opts.roleSummary,
             JSON.stringify(opts.capabilities ?? []),
             enabledInt,
@@ -713,11 +776,19 @@ export class RoomHub {
 
       actor = mapActorRow(this.db.prepare('SELECT * FROM actors WHERE actor_id = ?').get(targetId) as unknown as ActorRow)
       const evt: DomainEvent = { type: 'actor.upserted', actor }
-      this.db.prepare('UPDATE event_log SET payload_json = ? WHERE seq = ?').run(JSON.stringify(evt), seq)
+      const payloadJson = JSON.stringify(evt)
+      if (utf8Encoder.encode(payloadJson).byteLength > MAX_EVENT_PAYLOAD_BYTES) {
+        throw new HubCommandFailure('VALIDATION_FAILED', 'Resident actor event exceeds 112 KiB limit')
+      }
+      this.db.prepare('UPDATE event_log SET payload_json = ? WHERE seq = ?').run(payloadJson, seq)
       this.db.exec('COMMIT')
     } catch (err) {
       this.db.exec('ROLLBACK')
       throw err
+    }
+
+    if (!enabledBool) {
+      this.agentActivities.delete(targetId)
     }
 
     this.notifyCommitted({ events: [{ seq, event: { type: 'actor.upserted', actor } }], wakes: [] })
@@ -936,14 +1007,14 @@ export class RoomHub {
         }
       }
 
-      if (
-        caller.kind === 'resident_agent'
-        && (action.type === 'actor.upsert_agent' || action.type === 'actor.set_enabled' || action.type === 'wake.ack')
-      ) {
-        throw new HubCommandFailure('FORBIDDEN', `Resident agents cannot execute ${action.type}`)
+      if (caller.kind === 'resident_agent' && action.type === 'wake.ack') {
+        throw new HubCommandFailure('FORBIDDEN', 'Resident agents cannot execute wake.ack')
       }
-      if (action.type === 'actor.upsert_agent' && caller.kind !== 'human') {
-        throw new HubCommandFailure('FORBIDDEN', 'Only human actors can register or update agents')
+      if (
+        (action.type === 'actor.upsert_agent' || action.type === 'actor.set_enabled')
+        && caller.kind !== 'human'
+      ) {
+        throw new HubCommandFailure('FORBIDDEN', `Only human actors can execute ${action.type}`)
       }
 
       this.db.prepare('UPDATE nodes SET last_seen_at = ? WHERE node_id = ?').run(nowMs, nodeId)
@@ -1490,20 +1561,13 @@ export class RoomHub {
     } catch (err) {
       this.db.exec('ROLLBACK')
       if (err instanceof HubCommandFailure) {
-        const errFrame: CommandResultFrame = {
+        return {
           kind: 'err',
           reqId,
           code: err.code,
           message: err.message,
           ...(err.latest === undefined ? {} : { latest: err.latest }),
         }
-        // L1 v6.4 §3.1: record business failures so a replayed reqId returns the original error (at-most-once)
-        if (recordReceipt) {
-          this.db
-            .prepare('INSERT OR IGNORE INTO command_receipts (node_id, req_id, seq, response_json, created_at) VALUES (?, ?, NULL, ?, ?)')
-            .run(nodeId, reqId, JSON.stringify(errFrame), nowMs)
-        }
-        return errFrame
       }
       throw err
     }

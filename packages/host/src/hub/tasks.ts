@@ -265,7 +265,7 @@ export function applyTaskTransitionInTx(
   const isOwner = existingRow.owner_actor_id === caller.actorId
   const isCreator = existingRow.creator_actor_id === caller.actorId
   const isReviewer = existingRow.reviewer_actor_id === caller.actorId
-  const isCaptain = callerNodeRole === 'captain'
+  const isCaptain = callerNodeRole === 'captain' && isHuman
 
   let nextStatus: TaskStatus = existingRow.status
   let nextOwner: string | null = existingRow.owner_actor_id
