@@ -18,6 +18,9 @@ export const BASELINE_CHANNEL_MESSAGE_LIMIT = 50
 /** Maximum serialized UTF-8 byte size of a single `sync.baseline_chunk` frame (<= 128 KiB, L1 v6.3 §5.2). */
 export const MAX_BASELINE_CHUNK_BYTES = 128 * 1024
 
+/** Max serialized UTF-8 byte size of a single `DomainEvent` (112 KiB, L1 v6.4 §3.1). */
+export const MAX_EVENT_PAYLOAD_BYTES = 112 * 1024
+
 /** Hard wire frame cap enforced by cipher & blind relay (256 KiB, L1 §4.3). */
 export const MAX_WIRE_FRAME_BYTES = 256 * 1024
 

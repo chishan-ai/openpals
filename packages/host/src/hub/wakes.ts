@@ -148,8 +148,36 @@ export function openWakesForNode(db: DatabaseSync, nodeId: NodeId): WakeView[] {
     SELECT w.*
     FROM pending_wakes w
     JOIN actors a ON a.actor_id = w.target_actor_id
-    WHERE a.node_id = ? AND a.enabled = 1 AND w.acked_at IS NULL
+    WHERE a.node_id = ? AND a.enabled = 1 AND a.kind != 'resident_agent' AND w.acked_at IS NULL
     ORDER BY w.trigger_seq ASC, w.created_at ASC
   `).all(nodeId) as unknown as PendingWakeRow[]
   return rows.map(mapWakeRow)
+}
+
+/** Unacked wakes targeting enabled resident agents (delivered in-process by the Hub, L1 v6.4 §7.6). */
+export function openResidentWakes(db: DatabaseSync): WakeView[] {
+  const rows = db.prepare(`
+    SELECT w.*
+    FROM pending_wakes w
+    JOIN actors a ON a.actor_id = w.target_actor_id
+    WHERE a.kind = 'resident_agent' AND a.enabled = 1 AND w.acked_at IS NULL
+    ORDER BY w.trigger_seq ASC, w.created_at ASC
+  `).all() as unknown as PendingWakeRow[]
+  return rows.map(mapWakeRow)
+}
+
+/** Acknowledge resident-agent wakes after in-process delivery. */
+export function ackResidentWakes(db: DatabaseSync, wakeIds: readonly string[], nowMs: number): number {
+  const stmt = db.prepare(`
+    UPDATE pending_wakes
+    SET acked_at = ?
+    WHERE wake_id = ?
+      AND acked_at IS NULL
+      AND target_actor_id IN (SELECT actor_id FROM actors WHERE kind = 'resident_agent')
+  `)
+  let updated = 0
+  for (const id of wakeIds) {
+    updated += Number(stmt.run(nowMs, id).changes)
+  }
+  return updated
 }
