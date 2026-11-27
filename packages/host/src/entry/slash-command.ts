@@ -31,7 +31,12 @@ export function mountRoomSlashCommand(
 
         if (trimmed === 'host' || trimmed.startsWith('host ')) {
           const roomName = trimmed.slice('host'.length).trim() || 'Team Room'
-          const { roomId, invite } = await manager.hostRoom({ name: roomName, mode: 'direct' })
+          const defaultRelay = manager.defaultRelayUrl
+          const { roomId, invite } = await manager.hostRoom({
+            name: roomName,
+            mode: defaultRelay ? 'relay' : 'direct',
+            ...(defaultRelay ? { relayUrl: defaultRelay } : {}),
+          })
           return {
             kind: 'success',
             text: `Hosting room "${roomName}" (${roomId}). Share invite URI:\n${invite}`,

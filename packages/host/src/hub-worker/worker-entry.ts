@@ -24,10 +24,13 @@ import {
 } from '@dsh-multiplayer/protocol/node'
 import { WebSocketServer } from 'ws'
 import { WebSocketFrameDuplex } from '../transport/ws-duplex.js'
+import { RelayRoomHostClient } from './relay-host-client.js'
 
 export interface HubWorkerInitData {
   readonly listenHost?: string
   readonly listenPort?: number
+  /** When true, defer `server.listen` until `{ t: 'listen' }` so relay-only hosts open zero inbound ports. */
+  readonly lazyListen?: boolean
   readonly handshakePerIpPerSec?: number
   readonly handshakePerIpBurst?: number
   readonly maxConcurrentHandshakes?: number
@@ -37,6 +40,7 @@ export interface HubWorkerInitData {
 
 /** Main thread -> `hub-worker` IPC contract (L2 §2.4, plus P0 V4 `ping`/`shutdown` compatibility). */
 export type MainToWorker =
+  | { t: 'listen' }
   | { t: 'rooms'; rooms: HostedRoomSecurity[] }
   | { t: 'auth_result'; connKey: string; decision: AuthDecision }
   | { t: 'send'; connKeys: string[]; frame: HubToPeerFrame }
@@ -47,7 +51,9 @@ export type MainToWorker =
 
 /** `hub-worker` -> Main thread IPC contract (only decrypted & Zod-validated frames cross IPC, L2 §2.4). */
 export type WorkerToMain =
+  | { t: 'ready'; nodeIdSample: string; sasSample: string }
   | { t: 'listening'; host: string; port: number; nodeIdSample: string; sasSample: string }
+  | { t: 'relay_bound'; roomId: RoomId }
   | { t: 'auth'; connKey: string; roomId: RoomId; req: VerifiedAuthRequest; sas?: string }
   | { t: 'frame'; connKey: string; roomId: RoomId; nodeId: NodeId; frame: SyncFrame | CommandFrame | ClientEphemeralFrame }
   | { t: 'closed'; connKey: string; roomId: RoomId; reason: string }
@@ -115,9 +121,12 @@ const ipLimiter = new IpHandshakeLimiter(
 )
 
 const rooms = new Map<RoomId, HostedRoomSecurity>()
+const relayClients = new Map<RoomId, RelayRoomHostClient>()
 const conns = new Map<string, ActiveWorkerConn>()
 let nextConnSeq = 0
 let inFlightHandshakes = 0
+let serverStarted = false
+let serverListening = false
 let shuttingDown = false
 
 const wss = new WebSocketServer({
@@ -277,22 +286,92 @@ const heartbeatTimer = setInterval(() => {
 }, heartbeatIntervalMs)
 heartbeatTimer.unref?.()
 
-server.listen(requestedPort, listenHost, () => {
-  const addr = server.address()
-  const actualPort = typeof addr === 'object' && addr !== null ? addr.port : 0
-  const actualHost = typeof addr === 'object' && addr !== null ? addr.address : listenHost
-  const sampleBytes = new Uint8Array(32).fill(0x42)
+const sampleBytes = new Uint8Array(32).fill(0x42)
+
+function startInboundServer(): void {
+  if (serverStarted || shuttingDown) return
+  serverStarted = true
+  server.listen(requestedPort, listenHost, () => {
+    serverListening = true
+    const addr = server.address()
+    const actualPort = typeof addr === 'object' && addr !== null ? addr.port : 0
+    const actualHost = typeof addr === 'object' && addr !== null ? addr.address : listenHost
+    port.postMessage({
+      t: 'listening',
+      host: actualHost,
+      port: actualPort,
+      nodeIdSample: deriveNodeId(sampleBytes),
+      sasSample: computeSasCode(sampleBytes),
+    } satisfies WorkerToMain)
+  })
+}
+
+function syncRelayClients(): void {
+  // Tear down relay host clients for removed or non-relay rooms
+  for (const [roomId, client] of [...relayClients.entries()]) {
+    const sec = rooms.get(roomId)
+    if (!sec?.relay || !client.matchesEndpoint(sec.relay.url, sec.relay.hostToken)) {
+      relayClients.delete(roomId)
+      client.close()
+    }
+  }
+
+  for (const [roomId, sec] of rooms) {
+    if (!sec.relay) continue
+    const existing = relayClients.get(roomId)
+    if (existing) {
+      existing.updateTokens(sec.relay.joinTokenHash, sec.relay.doorTokenHash)
+      continue
+    }
+    const client = new RelayRoomHostClient({
+      roomId,
+      url: sec.relay.url,
+      hostToken: sec.relay.hostToken,
+      joinTokenHash: sec.relay.joinTokenHash,
+      doorTokenHash: sec.relay.doorTokenHash,
+      onBound: (boundRoomId) => {
+        port.postMessage({ t: 'relay_bound', roomId: boundRoomId } satisfies WorkerToMain)
+      },
+      onPeerDuplex: (duplex) => {
+        if (shuttingDown || inFlightHandshakes >= maxConcurrentHandshakes) {
+          duplex.close('handshake_busy')
+          return
+        }
+        inFlightHandshakes++
+        // Restrict room lookup strictly to `roomId` so a peer on Room A's relay tunnel cannot cross into Room B!
+        void hostHandshake(duplex, id => (id === roomId ? rooms.get(id) : undefined), { handshakeTimeoutMs })
+          .then((res) => {
+            registerVerifiedConnection(res)
+          })
+          .catch(() => {
+            duplex.close('handshake_failed')
+          })
+          .finally(() => {
+            inFlightHandshakes = Math.max(0, inFlightHandshakes - 1)
+          })
+      },
+    })
+    relayClients.set(roomId, client)
+  }
+}
+
+if (init.lazyListen) {
   port.postMessage({
-    t: 'listening',
-    host: actualHost,
-    port: actualPort,
+    t: 'ready',
     nodeIdSample: deriveNodeId(sampleBytes),
     sasSample: computeSasCode(sampleBytes),
   } satisfies WorkerToMain)
-})
+} else {
+  startInboundServer()
+}
 
 port.on('message', (msg: MainToWorker) => {
   switch (msg.t) {
+    case 'listen': {
+      startInboundServer()
+      break
+    }
+
     case 'ping': {
       port.postMessage({ t: 'pong', id: msg.id } satisfies WorkerToMain)
       break
@@ -310,6 +389,7 @@ port.on('message', (msg: MainToWorker) => {
           ...(sec.relay === undefined ? {} : { relay: sec.relay }),
         })
       }
+      syncRelayClients()
       // Disconnect active connections belonging to any room no longer hosted
       for (const conn of [...conns.values()]) {
         if (!nextIds.has(conn.roomId)) {
@@ -331,6 +411,7 @@ port.on('message', (msg: MainToWorker) => {
           },
         })
       }
+      relayClients.get(msg.roomId)?.updateTokens(msg.joinTokenHash, msg.doorTokenHash)
       break
     }
 
@@ -399,13 +480,21 @@ port.on('message', (msg: MainToWorker) => {
       if (shuttingDown) break
       shuttingDown = true
       clearInterval(heartbeatTimer)
+      for (const client of [...relayClients.values()]) {
+        client.close()
+      }
+      relayClients.clear()
       for (const conn of [...conns.values()]) {
         conn.channel.close('worker_shutdown')
       }
       wss.close()
-      server.close(() => {
+      if (serverListening) {
+        server.close(() => {
+          port.close()
+        })
+      } else {
         port.close()
-      })
+      }
       break
     }
   }

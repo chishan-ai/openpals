@@ -3,6 +3,7 @@ import {
   MAX_WIRE_FRAME_BYTES,
   resolveInviteWebSocketUrl,
   type InviteMode,
+  type RoomId,
 } from '@dsh-multiplayer/protocol'
 import type { FrameDuplex } from '@dsh-multiplayer/protocol/node'
 import { WebSocketFrameDuplex } from './ws-duplex.js'
@@ -11,6 +12,8 @@ export interface ConnectEndpoint {
   readonly mode: InviteMode
   readonly authority: string
   readonly tls: boolean
+  readonly roomId?: RoomId
+  readonly relayAccessToken?: string
 }
 
 /** Member-side transport abstraction (L2 §2.5). */
