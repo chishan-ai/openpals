@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Button, Checkbox, Input, Modal, SegmentedTabs, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InviteMode, LocalRoomSummary, NodeId, RoomId } from '@dsh-multiplayer/protocol'
+import type { Handle, InviteMode, LocalRoomSummary, NodeId, RoomId } from '@dsh-multiplayer/protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import type { DialogState } from '../model.js'
+import { BindAgentDialog } from './BindAgentDialog.js'
 
 export function RoomDialogs(props: {
   readonly dialog: DialogState
@@ -13,10 +14,31 @@ export function RoomDialogs(props: {
   readonly onCreateInvite: (roomId: RoomId) => Promise<string>
   readonly onRevokeInvites: (roomId: RoomId, rotatePsk: boolean) => Promise<void>
   readonly onDecidePairing: (roomId: RoomId, nodeId: NodeId, approve: boolean) => Promise<void>
+  readonly onBindAgent: (input: {
+    roomId: RoomId
+    handle: Handle
+    displayName: string
+    roleSummary: string
+    workspacePath: string
+    dailyTokenLimit?: number
+  }) => Promise<unknown>
+  readonly onPickDirectory?: () => Promise<string | null>
   readonly t: (k: MultiplayerLocaleKey) => string
 }) {
   const { dialog, t } = props
-  if (!dialog || dialog.kind === 'bind_agent') return null
+  if (!dialog) return null
+
+  if (dialog.kind === 'bind_agent') {
+    return (
+      <BindAgentDialog
+        roomId={dialog.roomId}
+        onClose={props.onClose}
+        onBind={props.onBindAgent}
+        onPickDirectory={props.onPickDirectory}
+        t={t}
+      />
+    )
+  }
 
   if (dialog.kind === 'host') {
     return <HostRoomDialog onClose={props.onClose} onSubmit={props.onHostRoom} t={t} />

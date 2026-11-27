@@ -10,15 +10,22 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@dee
 import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId } from '@dsh-multiplayer/protocol'
 import { ChannelView } from './components/ChannelView.js'
 import { EmptyState } from './components/EmptyState.js'
+import { MemberPanel } from './components/MemberPanel.js'
 import { RoomHeader } from './components/RoomHeader.js'
 import { RoomRail } from './components/RoomRail.js'
 import { RoomSidebar } from './components/RoomSidebar.js'
+import { TaskBoard } from './components/TaskBoard.js'
 import { ThreadPane } from './components/ThreadPane.js'
 import { RoomDialogs } from './dialogs/RoomDialogs.js'
 import { en, zh, type MultiplayerLocaleKey } from './i18n.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
 
 export { ClientRoomModel, type ClientRoomUiSnapshot, type MultiplayerLocaleKey }
+
+interface UiWorkspaceBridge {
+  openSession(sessionId: string): void
+  pickDirectory?(): Promise<string | null>
+}
 
 const NS = 'multiplayer'
 const PANEL_ID = 'multiplayer' as MainPanelId
@@ -31,7 +38,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 function MultiplayerSidebarIcon({ size }: PropsRuntime<'sidebar.panellist'>) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg data-testid="multiplayer-sidebar-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="5.5" cy="5.5" r="2.25" stroke="currentColor" strokeWidth="1.3" />
       <circle cx="11" cy="6" r="1.85" stroke="currentColor" strokeWidth="1.3" />
       <path d="M2.2 13c0-1.9 1.5-3.3 3.3-3.3s3.3 1.4 3.3 3.3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
@@ -55,12 +62,14 @@ function MultiplayerSidebarTrailing({ useRoomState }: TrailingProps) {
 interface WorkspaceInjected {
   readonly hooks: { readonly roomState: HostObservable<ClientRoomUiSnapshot> }
   readonly model: ClientRoomModel
+  readonly getUiWorkspace: () => UiWorkspaceBridge | undefined
 }
 
 type WorkspaceProps = PropsRuntime<'main'> & InjectFace<WorkspaceInjected> & PropsLocale<'multiplayer'>
 
-function RoomWorkspacePage({ useRoomState, model, t }: WorkspaceProps) {
+function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: WorkspaceProps) {
   const state = useRoomState(s => s)
+  const uiWorkspace = getUiWorkspace()
   const activeSummary = state.rooms.find(r => r.roomId === state.activeRoomId)
   const activeRoom = state.activeRoom
   const online = activeSummary?.connection === 'hosting' || activeSummary?.connection === 'connected'
@@ -159,6 +168,15 @@ function RoomWorkspacePage({ useRoomState, model, t }: WorkspaceProps) {
                 onCreateChannel={name => model.createChannel(name)}
                 onOpenBindAgent={() => model.openDialog({ kind: 'bind_agent', roomId: activeSummary.roomId })}
                 onUnbindAgent={actorId => void model.unbindAgent(activeSummary.roomId, actorId)}
+                onOpenAgentSession={
+                  uiWorkspace
+                    ? (actorId) => {
+                        void model.ensureAgentSession(activeSummary.roomId, actorId).then((sid) => {
+                          getUiWorkspace()?.openSession(sid)
+                        })
+                      }
+                    : undefined
+                }
                 t={t}
               />
 
@@ -189,21 +207,32 @@ function RoomWorkspacePage({ useRoomState, model, t }: WorkspaceProps) {
                 />
               )}
 
-              {state.inspectorTab !== null && (
-                <aside
-                  data-testid="room-inspector-placeholder"
-                  style={{
-                    width: '280px',
-                    flexShrink: 0,
-                    borderLeft: '1px solid var(--dsw-color-border-subtle)',
-                    background: 'var(--dsw-color-bg-secondary)',
-                    padding: '16px',
-                    fontSize: '12px',
-                    color: 'var(--dsw-color-text-secondary)',
-                  }}
-                >
-                  {t('inspectorTasksPlaceholder')}
-                </aside>
+              {state.inspectorTab === 'tasks' && (
+                <TaskBoard
+                  tasks={activeRoom.tasks}
+                  taskDeps={activeRoom.taskDeps}
+                  actors={activeRoom.actors}
+                  online={online}
+                  onCreateTask={input => model.createTask(input)}
+                  onTransitionTask={(taskId, rev, tr) => model.transitionTask(taskId, rev, tr)}
+                  onClose={() => model.setInspectorTab(null)}
+                  t={t}
+                />
+              )}
+
+              {state.inspectorTab === 'members' && (
+                <MemberPanel
+                  nodes={activeRoom.nodes}
+                  actors={activeRoom.actors}
+                  onlineNodeIds={activeRoom.onlineNodeIds}
+                  activities={activeRoom.agentActivities}
+                  localNodeId={state.localNodeId}
+                  isCaptain={activeSummary.role === 'captain'}
+                  online={online}
+                  onKickNode={nodeId => model.kickNode(activeSummary.roomId, nodeId)}
+                  onClose={() => model.setInspectorTab(null)}
+                  t={t}
+                />
               )}
             </div>
           </div>
@@ -219,6 +248,8 @@ function RoomWorkspacePage({ useRoomState, model, t }: WorkspaceProps) {
         onCreateInvite={roomId => model.createInvite(roomId)}
         onRevokeInvites={(roomId, rotatePsk) => model.revokeInvites(roomId, rotatePsk)}
         onDecidePairing={(roomId, nodeId, approve) => model.decidePairing(roomId, nodeId, approve)}
+        onBindAgent={input => model.bindAgent(input)}
+        onPickDirectory={uiWorkspace?.pickDirectory ? () => uiWorkspace.pickDirectory!() : undefined}
         t={t}
       />
     </div>
@@ -232,8 +263,18 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   const connection = (ctx as ClientContext & { readonly connection: ConnectionHandle }).connection
 
+  let uiWorkspaceRef: UiWorkspaceBridge | undefined
   const model = new ClientRoomModel(path => connection.openWebSocket(path))
   ctx.effect(() => () => model.dispose(), 'multiplayer-ui: ws model')
+
+  ctx.inject(['uiWorkspace'], (wsCtx) => {
+    uiWorkspaceRef = (wsCtx as unknown as { readonly uiWorkspace?: UiWorkspaceBridge }).uiWorkspace
+    model.setUiWorkspaceAvailable(Boolean(uiWorkspaceRef))
+    wsCtx.effect(() => () => {
+      uiWorkspaceRef = undefined
+      model.setUiWorkspaceAvailable(false)
+    })
+  })
 
   ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
     name: 'sidebar.panellist',
@@ -256,6 +297,7 @@ export function apply(ctx: ClientContext): void {
     inject: (): WorkspaceInjected => ({
       hooks: { roomState: model.observable },
       model,
+      getUiWorkspace: () => uiWorkspaceRef,
     }),
   }, RoomWorkspacePage)), 'multiplayer-ui: main page')
 }
