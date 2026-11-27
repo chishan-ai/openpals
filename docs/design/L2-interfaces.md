@@ -1,6 +1,10 @@
-# `dsh-multiplayer` L2 设计（v3.1）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.3）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **v3.3 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.3](L1-domain-and-protocol.md)。`RoomManager` 补齐 `ensureAgentSession`（供前端“打开会话”在跳转前触发惰性建会话）与 `markRoomRead`（推进本地已读游标清零未读角标）。
+>
+> **v3.2 说明**：补充空会话防劫持（2.7）：主人在首轮开始前打开房间会话时，先不挂到工作区，首个 `turn/start` 后再挂载。
+>
 > **v3.1 说明**：承接 [L0 v2.7](L0-architecture.md) 与 [L1 v6.2](L1-domain-and-protocol.md)。v2 合入 [06 评审](../reviews/06-L2-review.md)；v3 合入 [07 第二轮复核](../reviews/07-L2-second-review.md)；**v3.1 合入 [08 P0 技术验证实测结论](../reviews/08-P0-report.md)**：修正 Cordis 4 `static inject` 依赖声明语法（移除非法的 `{ required, optional }` 与内置属性 `'logger'`，可选服务改用 `ctx.inject` / `ctx.get`）、修复 `disableLocalTeam` 与 `TeamService`（`defaultEnabled: true`）在 `agent/created` 上的初始化顺序竞态并显式 `restrict({ deny })` 屏蔽 `team_task_*`、对齐 DSH `schedule` 插件采用预留 `sessionId` + 首次唤醒/打开时惰性建会话（规避 `blank: true` 空会话在侧栏隐藏及被“新建会话”复用的机制）、补充自定义 Web Profile 初始化命令与客户端 `ConnectionHandle` 类型窄化说明。TypeScript 签名是契约，改动公开签名需同步更新本文档。所有 DSH 接口均已在 [`4b399c3`](../../.dsh-commit) 源码与 `0.2.3-alpha.2` 真机运行态核实。
 
 ---
@@ -122,6 +126,10 @@ interface RoomManager {
   /** 绑定本机 Agent 到房间：注册 Actor + 预留稳定专用 SessionId（首次收到唤醒或主人从房间侧栏点“打开会话”时惰性建会话） */
   bindAgent(req: BindAgentRequest): Promise<LocalAgentBinding>
   unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void>
+  /** 前端点击“打开会话”时调用：若预留 Session 尚未落盘则立即惰性创建（blank 期间暂不挂工作区），返回可被 uiWorkspace.openSession 打开的 SessionId */
+  ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<{ sessionId: SessionId }>
+  /** 推进本机在该房间的已读游标 lastReadSeq，重算并广播 unreadCount / mentionCount */
+  markRoomRead(roomId: RoomId, upToSeq: number): void
 
   /** 以本机某个 Actor（人类或本机 Agent）身份执行房间指令 */
   command(roomId: RoomId, actorId: ActorId, action: CommandAction): Promise<CommandResultFrame>
@@ -302,7 +310,7 @@ interface AgentBinding {
 
 - `AgentBridge` 在插件启动时注册全局 `ctx.on('agent/created', async ({ agent }) => ...)`，按 `agent.id` 查 `bindings.json`，命中则在 `agent.ctx` 上安装全部房间能力：房间工具（第三节）、`room:policy` / `room:identity`、工具拦截（2.9）、轮次追踪与用量统计（下文）、`disableLocalTeam`，并检查沙箱与审批策略，与绑定要求不一致时重新写入。该事件对新建和恢复都触发，且 Agent 在所有监听器完成前不处理排队输入（核实：`core/agent/src/runtime-types.ts:279-291`；DSH LiveShare 同样做法：`experimental/liveshare/src/host/share-host.ts:459`）。
 - 我们自己调 `agents.create` / `agents.resume` 时，`setup` 只挂角色预设（`agentPresets.mount`）。
-- **预留 `sessionId`、惰性建会话**（P0 实测对齐 DSH 官方 `schedule/src/runtime.ts:419-451`）：DSH 的 `SessionListMetadata.blank` 在首次写入 `turn/start` 前恒为 `true`（`session-query/src/list-metadata.ts:18`），而前端 `ui-workspace` 会隐藏非当前选中的 `blank` 会话、把标题覆盖显示为“新对话”，且点击该工作区“新建对话”时会直接复用第一个未归档的 `blank` 会话（`ui-workspace/src/client/tree.ts:242, 293`、`navigation.ts:76-84`、`api/session-controller/src/agent.ts:384-402`）。因此 `bindAgent` 先在 `bindings.json` 预留确定性的 `sessionId`；真正落盘创建并挂载专用 Session 的时机放在**首次收到唤醒投递**（立即进入第 1 轮，`blank` 翻转为 `false`，侧栏稳定显示 `[Room] @handle` 且不会被“新建对话”劫持）或主人从房间侧栏主动点“打开会话”时。
+- **预留 `sessionId`、惰性建会话**（P0 实测对齐 DSH 官方 `schedule/src/runtime.ts:419-451`）：DSH 的 `SessionListMetadata.blank` 在首次写入 `turn/start` 前恒为 `true`（`session-query/src/list-metadata.ts:18`），而前端 `ui-workspace` 会隐藏非当前选中的 `blank` 会话、把标题覆盖显示为“新对话”，且点击该工作区“新建对话”时会直接复用第一个未归档的 `blank` 会话（`ui-workspace/src/client/tree.ts:242, 293`、`navigation.ts:76-84`、`api/session-controller/src/agent.ts:384-402`）。因此 `bindAgent` 先在 `bindings.json` 预留确定性的 `sessionId`；真正落盘创建并挂载专用 Session 的时机放在**首次收到唤醒投递**（立即进入第 1 轮，`blank` 翻转为 `false`，侧栏稳定显示 `[Room] @handle` 且不会被“新建对话”劫持）或主人从房间侧栏主动点“打开会话”时。后一种情况下会话还没开始第 1 轮、仍是 `blank`：此时先不调用 `workspace.attachSession`（DSH 只复用工作区成员里的空会话；未挂工作区但当前选中的会话仍显示在侧栏“未分组”下），监听该会话首个 `turn/start` 后再挂到工作区。
 - 调 `resume` 前先查 `ctx.agents.get(sessionId)`，已在内存中直接使用；若磁盘尚无该预留 `sessionId`（`SessionPersistenceNotFoundError`），调用 `createRoomSession` 建会话并 `sessions.flush`。
 
 `deliver` 步骤：
