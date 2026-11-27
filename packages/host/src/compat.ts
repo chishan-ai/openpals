@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { installModelSelection, type Agent, type AgentHandle, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-agent-team'
@@ -15,7 +15,7 @@ import type { Session, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { PreToolDecision, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { RUN_CODE_NAME, defineTool } from '@deepseek-ai/dsh-tools'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 export { defineTool }
@@ -67,6 +67,7 @@ export const ROOM_POLICY_TEXT = `You are a member of a multiplayer room shared b
 - Your normal replies stay in your own session. Only room_send_message and room_task_* change what others see.`
 
 const READ_ONLY_GLOBAL_TOOLS = new Set([
+  RUN_CODE_NAME,
   'read',
   'grep',
   'glob',
@@ -244,6 +245,14 @@ export function installToolGuard(
 ): () => void {
   let inFlight = 0
   const agentCtx = agent.ctx
+  const emittedAskCallIds = new Set<string>()
+  const emitWaitingApprovalOnce = (callId: string | undefined, toolName?: string) => {
+    if (callId !== undefined) {
+      if (emittedAskCallIds.has(callId)) return
+      emittedAskCallIds.add(callId)
+    }
+    opts.onActivity('waiting_local_approval', toolName)
+  }
 
   const offPre = agentCtx.on('tools/pre-execute', async (exec: ToolExecution, next): Promise<PreToolDecision> => {
     const toolName = exec.name
@@ -259,7 +268,7 @@ export function installToolGuard(
         return next()
       }
     }
-    opts.onActivity('waiting_local_approval', toolName)
+    emitWaitingApprovalOnce(String(exec.callId), toolName)
     return {
       kind: 'ask',
       reason: `Room-bound agent requested "${toolName}" outside claimed writeScopes`,
@@ -267,6 +276,14 @@ export function installToolGuard(
         en: `Allow room agent to run "${toolName}" on this machine?`,
         zh: `允许房间 Agent 在本机执行“${toolName}”吗？`,
       },
+    }
+  })
+
+  const offApprovalAsked = agentCtx.on('session/event', (session, event) => {
+    if (session.id !== agent.id) return
+    if (event.type === 'approval/asked') {
+      const data = event.data as { callId?: unknown; toolName?: string }
+      emitWaitingApprovalOnce(data.callId !== undefined ? String(data.callId) : undefined, data.toolName)
     }
   })
 
@@ -294,6 +311,7 @@ export function installToolGuard(
     offStatus()
     offResult()
     offExec()
+    offApprovalAsked()
     offPre()
   }
 }
@@ -415,6 +433,31 @@ function attachWorkspaceDeferredOrNow(
   return workspace.attachSession(sessionId)
 }
 
+function defaultAgentOptions(ctx: Context): AgentOptions | undefined {
+  const defaults = ctx.get('agentDefaultModel')
+  if (defaults === undefined) return undefined
+  return {
+    get provider() {
+      return defaults.currentSelection().provider
+    },
+    get model() {
+      return defaults.currentSelection().model
+    },
+    get reasoningEffort() {
+      return defaults.currentSelection().reasoningEffort
+    },
+  }
+}
+
+async function resolveRoomAgentPreset(ctx: Context, requested?: string): Promise<string | undefined> {
+  const presets = ctx.get('agentPresets')
+  if (presets === undefined) return requested
+  if (typeof presets.resolve === 'function') {
+    return (await presets.resolve(requested)).id
+  }
+  return requested
+}
+
 export async function createRoomSession(
   ctx: Context,
   opts: {
@@ -433,19 +476,21 @@ export async function createRoomSession(
 ): Promise<AgentHandle> {
   const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
   const sessionId = opts.sessionId ?? brandString<SessionId>(`room-${opts.handle}-${Date.now()}`)
-  const defaultModel = ctx.get('agentDefaultModel')?.currentSelection()
+  const agentOptions = defaultAgentOptions(ctx)
   const presets = ctx.get('agentPresets')
+  const resolvedPreset = await resolveRoomAgentPreset(ctx, opts.agentPreset)
 
   const handle = await ctx.agents.create({
     sessionId,
     meta: {
       cwd: workspace.path,
-      ...(opts.agentPreset === undefined ? {} : { agentPreset: opts.agentPreset }),
+      ...(resolvedPreset === undefined ? {} : { agentPreset: resolvedPreset }),
     },
-    ...(defaultModel === undefined ? {} : { agentOptions: { ...defaultModel } }),
+    ...(agentOptions === undefined ? {} : { agentOptions }),
     setup: async (agentCtx) => {
-      if (presets !== undefined && opts.agentPreset !== undefined) {
-        await presets.mount(agentCtx, opts.agentPreset)
+      installModelSelection(agentCtx)
+      if (presets !== undefined && resolvedPreset !== undefined) {
+        await presets.mount(agentCtx, resolvedPreset)
       }
     },
   })
@@ -469,12 +514,16 @@ export async function resumeRoomSession(
 ): Promise<{ agent: Agent; handle?: AgentHandle }> {
   const existing = ctx.agents.get(sessionId)
   if (existing !== undefined) return { agent: existing }
+  const agentOptions = defaultAgentOptions(ctx)
   const presets = ctx.get('agentPresets')
+  const resolvedPreset = await resolveRoomAgentPreset(ctx, agentPreset)
   const handle = await ctx.agents.resume({
     resumeSessionId: sessionId,
+    ...(agentOptions === undefined ? {} : { agentOptions }),
     setup: async (agentCtx) => {
-      if (presets !== undefined && agentPreset !== undefined) {
-        await presets.mount(agentCtx, agentPreset)
+      installModelSelection(agentCtx)
+      if (presets !== undefined && resolvedPreset !== undefined) {
+        await presets.mount(agentCtx, resolvedPreset)
       }
     },
   })

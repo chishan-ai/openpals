@@ -8,7 +8,6 @@ import type {
 } from '@dsh-multiplayer/protocol'
 import { BrowserChannel } from './entry/browser-channel.js'
 import { mountRoomSlashCommand } from './entry/slash-command.js'
-import { verifyHubSchema } from './hub/schema.js'
 import { RoomManager, type Observable } from './node/room-manager.js'
 import { ensurePrivateDir } from './storage/local-files.js'
 
@@ -77,8 +76,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 /**
- * Cordis Host service wrapping `RoomManager` (`ctx.multiplayer`, L2 §2.2).
- * Retains temporary P0 `/multiplayer/ws` snapshot fallback until M6a mounts full `BrowserChannel`.
+ * Cordis Host service wrapping `RoomManager` and `BrowserChannel` (`ctx.multiplayer`, L2 §2.2).
  */
 export class MultiplayerHostService extends Service {
   static inject = HOST_INJECT
@@ -87,8 +85,6 @@ export class MultiplayerHostService extends Service {
   readonly manager: RoomManager
   readonly browserChannel: BrowserChannel
   readonly dataDir: string
-  sqliteOk = false
-  sqliteFtsHits = 0
   lastSlashCommand = ''
 
   constructor(ctx: Context, public readonly config: Config) {
@@ -170,10 +166,6 @@ export class MultiplayerHostService extends Service {
   }
 
   protected async [Service.init](): Promise<void> {
-    const sqlResult = verifyHubSchema(join(this.dataDir, 'p0-verify.v1.sqlite'))
-    this.sqliteOk = sqlResult.ok
-    this.sqliteFtsHits = sqlResult.ftsHits
-
     await this.manager.start()
     this.ctx.effect(() => () => {
       this.browserChannel.close()

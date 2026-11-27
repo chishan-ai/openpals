@@ -5,8 +5,8 @@
 | Document | Version | Content |
 | :--- | :--- | :--- |
 | [L0 architecture](design/L0-architecture.md) | v2.7 | Topology, five layers, entry points, connectivity and encryption, agent rules, package layout, MVP phases |
-| [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.3 | Identifiers, storage schema, handshake and relay protocol, sync, domain events, task states, agent identity and wakeup |
-| [L2 interfaces](design/L2-interfaces.md) | v3.3 | Module signatures, room tool schemas, console UI components, P0 plan |
+| [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.6 | Identifiers, storage schema, handshake and relay protocol, sync, domain events, task states, agent identity and wakeup |
+| [L2 interfaces](design/L2-interfaces.md) | v3.6 | Module signatures, room tool schemas, console UI components, P0 plan |
 | [Development plan](design/development-plan.md) | v1.2 | P1/P2 scope cut, P0 stub retirement schedule, M0–M7 milestones, and test DoD |
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
@@ -34,6 +34,7 @@ Each review describes the version it reviewed; its fixes are already merged into
 | [06 L2 review](reviews/06-L2-review.md) | L2 v1, plus L0/L1/L2 cross-layer consistency |
 | [07 L2 second review](reviews/07-L2-second-review.md) | L2 v2, L1 v6.1, L0 v2.6; re-check of review 06 |
 | [08 P0 report](reviews/08-P0-report.md) | Live runtime verification of V1–V9 against DSH 0.2.3-alpha.2 & Electron 44; findings merged into L2 v3.1 |
+| [09 P1 acceptance report](reviews/09-P1-acceptance-report.md) | P1 MVP end-to-end acceptance (`M0`–`M7`), layered test matrix, security audit, and manual cross-network / Desktop runbooks |
 
 ## DeepSeek Harness baseline
 

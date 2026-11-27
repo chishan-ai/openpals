@@ -29,7 +29,10 @@ import {
   LocalFileError,
   RoomHub,
   RoomRegistryStore,
+  createRoomSession,
+  defineTool,
   installRoomTools,
+  installToolGuard,
   loadOrCreateIdentity,
   type ClaimedTurnContext,
 } from '../packages/host/src/index.js'
@@ -325,5 +328,132 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
     const offlineTask = await callTool('room_task_get', { task_id: 'task-1' })
     const offlineRendered = getTool('room_task_get').output?.render?.({ task_id: 'task-1' } as never, offlineTask as never)
     expect(JSON.stringify(offlineRendered)).toContain('room is offline; results may be stale')
+  })
+
+  it('resolves default agentPresets on createRoomSession, allows PTC run_code container, and deduplicates upstream approval/asked', async () => {
+    const root = makeTemp('dsh-mp-m7-compat-')
+    const repo = join(root, 'repo')
+    mkdirSync(repo, { recursive: true })
+
+    const ctx = new Context()
+    cleanups.push(() => ctx.fiber.dispose())
+
+    const mountedPresets: string[] = []
+    ctx.provide('agentPresets')
+    ;(ctx as unknown as { agentPresets: unknown }).agentPresets = {
+      async resolve(id?: string) {
+        return { id: id ?? 'standard' }
+      },
+      async mount(_agentCtx: Context, id: string) {
+        mountedPresets.push(id)
+      },
+    }
+
+    let currentModel = 'model-a'
+    ctx.provide('agentDefaultModel')
+    ;(ctx as unknown as { agentDefaultModel: unknown }).agentDefaultModel = {
+      currentSelection: () => ({ provider: 'mock', model: currentModel }),
+    }
+
+    ctx.provide('workspaceRegistry')
+    ;(ctx as unknown as { workspaceRegistry: unknown }).workspaceRegistry = {
+      async create(wsPath: string) {
+        return {
+          path: wsPath,
+          async attachSession() {},
+          async detachSession() {},
+        }
+      },
+      list: () => [],
+    }
+
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(JsonlPersistence, { root: join(root, 'sessions'), compression: 'none' })
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
+    await ctx.plugin(ApprovalService, { policy: 'ask' })
+    await ctx.plugin(SandboxPolicyService)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, { agents: [] })
+
+    // Simulate an upstream root `ctx` policy that short-circuits `upstream_sensitive` with `{ kind: 'ask' }` before `agentCtx`
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      if (exec.name === 'upstream_sensitive') {
+        return { kind: 'ask', reason: 'upstream root policy requires approval' }
+      }
+      return next()
+    })
+
+    const handle = await createRoomSession(ctx, {
+      workspacePath: repo,
+      handle: 'preset-agent',
+    })
+    // 1. Default preset `'standard'` resolved and mounted even when `agentPreset` omitted!
+    expect(mountedPresets).toEqual(['standard'])
+    expect(handle.agent.session.header.agentPreset).toBe('standard')
+    currentModel = 'model-b'
+
+    const activities: string[] = []
+    installToolGuard(handle.agent, {
+      workspacePath: repo,
+      getWriteScopes: () => [],
+      onActivity: (phase, detail) => activities.push(detail ? `${phase}:${detail}` : phase),
+    })
+
+    handle.agent.ctx.tools.register(defineTool({
+      name: 'upstream_sensitive',
+      description: 'Upstream sensitive tool',
+      parameters: {},
+      output: { schema: { type: 'object', additionalProperties: false, properties: { ok: { type: 'boolean', required: true } } }, render: () => [] },
+      async execute() {
+        return { ok: true }
+      },
+    }))
+
+    ctx.on('approval/request', async () => 'allowed-once')
+
+    // 2. Reserved PTC `run_code` passes through `installToolGuard`'s `tools/pre-execute` hook with `{ kind: 'allow' }`!
+    const ptcDecision = await ctx.waterfall(
+      handle.agent.ctx,
+      'tools/pre-execute',
+      { callId: 'c_ptc_1', name: 'run_code', arguments: { code: 'return 1' }, agent: handle.agent } as never,
+      () => Promise.resolve({ kind: 'allow' as const }),
+    )
+    expect(ptcDecision).toEqual({ kind: 'allow' })
+    expect(activities.filter(a => a.startsWith('waiting_local_approval'))).toEqual([])
+
+    // Open a turn on `handle.agent.session` so `ApprovalService.request` accepts turn-enclosed audit events
+    handle.agent.session.append('turn/start', { turn: 1 })
+    try {
+      // 3a. Upstream policy short-circuits `offPre` -> `ApprovalService.request` appends `approval/asked` -> emits ONCE!
+      const upOutcome = await ctx.approval.request({
+        agent: handle.agent,
+        toolName: 'upstream_sensitive',
+        callId: 'c_up_1' as never,
+      })
+      expect(upOutcome).toBe('allowed-once')
+      expect(activities.filter(a => a.startsWith('waiting_local_approval'))).toEqual(['waiting_local_approval:upstream_sensitive'])
+
+      // 3b. When `offPre` ALSO fires for `c_both_1` before `ApprovalService.request`, `callId` dedup still emits ONLY ONCE!
+      activities.length = 0
+      const bashPre = await ctx.waterfall(
+        handle.agent.ctx,
+        'tools/pre-execute',
+        { callId: 'c_both_1', name: 'bash', arguments: { command: 'ls' }, agent: handle.agent } as never,
+        () => Promise.resolve({ kind: 'allow' as const }),
+      )
+      expect(bashPre.kind).toBe('ask')
+      await ctx.approval.request({
+        agent: handle.agent,
+        toolName: 'bash',
+        callId: 'c_both_1' as never,
+      })
+      expect(activities.filter(a => a.startsWith('waiting_local_approval'))).toEqual(['waiting_local_approval:bash'])
+    } finally {
+      handle.agent.session.append('turn/end', { turn: 1 })
+    }
   })
 })
