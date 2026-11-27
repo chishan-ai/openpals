@@ -110,7 +110,13 @@ class ClientP0Model {
     })
     ws.addEventListener('message', (ev) => {
       if (typeof ev.data !== 'string') return
-      const parsed = P0ServerFrameSchema.safeParse(JSON.parse(ev.data))
+      let raw: unknown
+      try {
+        raw = JSON.parse(ev.data)
+      } catch {
+        return
+      }
+      const parsed = P0ServerFrameSchema.safeParse(raw)
       if (!parsed.success) return
       const frame = parsed.data
       if (frame.kind === 'p0.pong') {
@@ -132,6 +138,7 @@ class ClientP0Model {
     ws.addEventListener('close', () => {
       this.update({ connected: false })
       if (!this.disposed) {
+        if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer)
         this.reconnectTimer = setTimeout(() => this.connect(), 1500)
       }
     })
@@ -257,11 +264,19 @@ function RoomWorkspacePage({ useRoomState, onPing, onWake, t }: WorkspaceProps) 
         <Button onClick={onPing}>{t('pingButton')}</Button>
         <Button onClick={onWake}>{t('wakeButton')}</Button>
       </div>
+      {state.lastError !== undefined && state.lastError !== '' && (
+        <div
+          data-testid="multiplayer-p0-error"
+          style={{ color: 'var(--dsw-color-text-danger, #dc2626)', fontSize: '12px' }}
+        >
+          {state.lastError}
+        </div>
+      )}
     </div>
   )
 }
 
-export const inject = ['slots', 'locale', 'connection', 'layout', 'sidebarRightTabs', 'sidebarRight']
+export const inject = ['slots', 'locale', 'connection']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'multiplayer-ui: dictionaries')

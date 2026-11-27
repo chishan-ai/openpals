@@ -1,4 +1,5 @@
-import { isAbsolute, normalize, relative } from 'node:path'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -151,12 +152,38 @@ export async function disableLocalTeam(ctx: Context, agent: Agent): Promise<void
   }
 }
 
+function resolveRealOrParent(targetPath: string): string {
+  const abs = resolve(targetPath)
+  if (existsSync(abs)) {
+    try {
+      return realpathSync(abs)
+    } catch {
+      return normalize(abs)
+    }
+  }
+  const suffix: string[] = []
+  let cur = abs
+  while (!existsSync(cur)) {
+    const parent = dirname(cur)
+    if (parent === cur) return normalize(abs)
+    suffix.unshift(relative(parent, cur))
+    cur = parent
+  }
+  try {
+    return join(realpathSync(cur), ...suffix)
+  } catch {
+    return normalize(abs)
+  }
+}
+
 function isPathInsideWriteScopes(workspacePath: string, candidatePath: unknown, writeScopes: readonly string[]): boolean {
   if (typeof candidatePath !== 'string' || candidatePath.trim() === '' || writeScopes.length === 0) return false
-  const resolvedTarget = isAbsolute(candidatePath)
-    ? normalize(candidatePath)
-    : normalize(`${workspacePath}/${candidatePath}`)
-  const rel = relative(workspacePath, resolvedTarget).replaceAll('\\', '/')
+  const realWorkspace = resolveRealOrParent(workspacePath)
+  const rawTarget = isAbsolute(candidatePath)
+    ? candidatePath
+    : join(realWorkspace, candidatePath)
+  const resolvedTarget = resolveRealOrParent(rawTarget)
+  const rel = relative(realWorkspace, resolvedTarget).replaceAll('\\', '/')
   if (rel === '' || rel === '..' || rel.startsWith('../') || isAbsolute(rel)) return false
   return writeScopes.some((scope) => {
     const clean = scope.replace(/^\/+|\/+$/g, '')

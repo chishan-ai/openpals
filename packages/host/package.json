@@ -48,7 +48,9 @@
     "@deepseek-ai/dsh-agent-default-model": { "optional": true },
     "@deepseek-ai/dsh-agent-preset-registry": { "optional": true },
     "@deepseek-ai/dsh-agent-team": { "optional": true },
+    "@deepseek-ai/dsh-client-connection": { "optional": true },
     "@deepseek-ai/dsh-commands": { "optional": true },
+    "@deepseek-ai/dsh-host-webserver": { "optional": true },
     "@deepseek-ai/dsh-session-title": { "optional": true }
   },
   "devDependencies": {

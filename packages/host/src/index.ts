@@ -291,6 +291,7 @@ export class MultiplayerHostService extends Service {
     }
 
     // Scoped `room_send_message` stub tool (only visible in this room-bound Session!).
+    const self = this
     agent.ctx.tools.register(defineTool({
       name: 'room_send_message',
       description: 'Post a message to a room channel or thread. Mention teammates with @handle to wake them. To wait for a reply within this turn, call wait_agent afterwards.',
@@ -318,6 +319,12 @@ export class MultiplayerHostService extends Service {
         const channel = args.channel ?? 'general'
         const causeSeqs = tracker.getCurrentCauses()
         const seq = 100 + Math.floor(Math.random() * 900)
+        self.sentMessages.push({
+          sessionId: String(agent.id),
+          channel,
+          message: args.message,
+          causeSeqs,
+        })
         return { seq, channel, causeSeqs }
       },
     }))

@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Duplex } from 'node:stream'
@@ -522,8 +522,20 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
       .filter(e => e.type === 'tool/result')
     expect(toolResults.length).toBeGreaterThanOrEqual(5)
 
-    // Verify step 3, 5, 7 requests saw the right causeSeqs via captured tool call history
-    // Let's also verify `tokenUsageBySession` accumulated `assistant/message` usage!
+    // Verify exact `causeSeqs` captured by `room_send_message` across all 3 turns:
+    // - Turn 1: idle `followup` [101, 102] + mid-turn `steer` [103] merged -> [101, 102, 103]
+    // - Turn 2: new turn reset + `wait_agent` wakeup `steer` [202] merged -> [201, 202]
+    // - Turn 3: direct human message (`source.kind = 'user'`) -> [] (`hop = 0`)
+    const sent = h.ctx.multiplayer.sentMessages.filter(m => m.sessionId === binding.sessionId)
+    expect(sent).toHaveLength(3)
+    expect(sent[0]?.message).toBe('Combined reply')
+    expect([...(sent[0]?.causeSeqs ?? [])].sort((a, b) => a - b)).toEqual([101, 102, 103])
+    expect(sent[1]?.message).toBe('Woke up!')
+    expect([...(sent[1]?.causeSeqs ?? [])].sort((a, b) => a - b)).toEqual([201, 202])
+    expect(sent[2]?.message).toBe('Human triggered')
+    expect(sent[2]?.causeSeqs).toEqual([])
+
+    // Also verify `tokenUsageBySession` accumulated `assistant/message` usage!
     expect(h.ctx.multiplayer.tokenUsageBySession.get(binding.sessionId)).toBeGreaterThan(0)
     // After human Turn 3, `currentCauses` must be empty `[]`!
     expect(h.ctx.multiplayer.getCurrentCausesFor(binding.sessionId)).toEqual([])
@@ -615,7 +627,19 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
             { id: 'r_2', name: 'read', args: { file_path: 'b.txt' } },
           ])
         }
-        return textChunks('parallel reads done')
+        if (turnNum === 8) {
+          return textChunks('parallel reads done')
+        }
+        if (turnNum === 9) {
+          // Out-of-scope `write` (`src/outside.ts`), path traversal (`../escape.ts`), and symlink escape (`allowed/link-out.ts`)
+          // -> ALL THREE must trigger `waiting_local_approval:write` + DSH native `approval/request`!
+          return toolCallChunks([
+            { id: 'w_out_1', name: 'write', args: { file_path: 'src/outside.ts', content: 'x' } },
+            { id: 'w_out_2', name: 'write', args: { file_path: '../escape.ts', content: 'x' } },
+            { id: 'w_out_3', name: 'write', args: { file_path: 'allowed/link-out.ts', content: 'x' } },
+          ])
+        }
+        return textChunks('out-of-scope writes handled')
       },
     })
 
@@ -694,6 +718,22 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     h.setSlowReadBarrier(undefined)
     slowParallelResolve2?.()
     await waitForIdle(h.ctx, agent)
+    expect(h.ctx.multiplayer.activities.at(-1)).toBe('idle')
+
+    // Case 5: Out-of-scope `write`, `../` traversal, and symlink pointing outside workspace must ALL trigger approval!
+    mkdirSync(join(h.repoDir, 'allowed'), { recursive: true })
+    const outsideTarget = join(h.rootDir, 'outside-secret.ts')
+    writeFileSync(outsideTarget, 'secret')
+    symlinkSync(outsideTarget, join(h.repoDir, 'allowed', 'link-out.ts'))
+
+    approvalCalls.length = 0
+    h.ctx.multiplayer.activities.length = 0
+    nextApprovalOutcome = 'rejected'
+    await h.ctx.multiplayer.triggerWakeup({ sessionId: binding.sessionId, mode: 'followup', text: 'write outside scopes' })
+    await waitForIdle(h.ctx, agent)
+    expect(approvalCalls).toEqual(['write', 'write', 'write'])
+    expect(h.ctx.multiplayer.activities.filter(a => a === 'waiting_local_approval:write')).toHaveLength(3)
+    expect(h.ctx.multiplayer.activities).not.toContain('running_tool:write')
     expect(h.ctx.multiplayer.activities.at(-1)).toBe('idle')
   })
 
