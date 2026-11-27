@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L1 设计（v6.5）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.6）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
+> **v6.6 说明**：合入 M6a 浏览器通道落地修正：`/multiplayer/ws` 下行 `registry.snapshot` 附带可选 `localNodeId?: NodeId`，供多成员房间下前端 `ClientRoomModel` 精确识别本机人类 Actor（无需猜测或依赖是否已绑定私有 Agent）。
+>
 > **v6.5 说明**：合入 M2/M3a 二次复核修正：撤回“业务失败写 `command_receipts`”（仅提交成功的写指令在同一事务内记回执，避免失败回执挤占 5,000 条去重窗口）；在协议层按 JSON UTF-8 字节定稿大文本字段上限（`bodyMd <= 64 KiB`、`contentMd <= 96 KiB`、`description <= 32 KiB`、`resultSummary` / `note` / `handoffNote <= 16 KiB`），保证任意合法字段组合均低于 `112 KiB` 单事件上限；明确队长跨人删任务与 `actor.set_enabled` 仅限人类 Actor（队长节点名下的私有 Agent 不继承人类队长特权）；`MirrorStore` 快照改为收齐分片后在 `sync.baseline_end` 单事务原子替换，中途断线不破坏原有离线镜像；记录 `rooms_registry.json` 的 `tls` 字段并统一 §5.5 `message.posted.thread` 说明。
 >
 > **v6.4 说明**：合入 M2 代码评审修正（3.1、5.3、7.6）：单个领域事件序列化后不得超过 112 KiB（`MAX_EVENT_PAYLOAD_BYTES`），超限返回 `VALIDATION_FAILED`；常驻公共 Agent 不具备队长权限，不能执行 `actor.*` 与 `wake.ack`；`actor.upsert_agent` 只允许人类 Actor 调用；常驻 Agent 的唤醒不随节点重发，由 Hub 内部投递。
@@ -493,7 +495,7 @@ type PushFrame =
 
 ```ts
 type BrowserDownstreamFrame =
-  | { kind: 'registry.snapshot'; rooms: LocalRoomSummary[]; bindings: LocalAgentBinding[] }
+  | { kind: 'registry.snapshot'; localNodeId?: NodeId; rooms: LocalRoomSummary[]; bindings: LocalAgentBinding[] }
   | { kind: 'registry.updated'; room: LocalRoomSummary }   // 连接状态、未读数、@ 角标、待配对请求
   | { kind: 'bindings.updated'; bindings: LocalAgentBinding[] }
   | { kind: 'registry.result'; reqId: string; ok: true; data?: unknown }

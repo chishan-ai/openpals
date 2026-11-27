@@ -398,6 +398,7 @@ export type HubToPeerFrame = z.infer<typeof HubToPeerFrameSchema>
 export const BrowserDownstreamFrameSchema = z.union([
   z.object({
     kind: z.literal('registry.snapshot'),
+    localNodeId: NodeIdSchema.optional(),
     rooms: z.array(LocalRoomSummarySchema),
     bindings: z.array(LocalAgentBindingSchema),
   }),

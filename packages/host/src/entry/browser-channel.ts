@@ -1,0 +1,487 @@
+import type { IncomingMessage } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { WebSocket, WebSocketServer } from 'ws'
+import {
+  BrowserUpstreamFrameSchema,
+  redactInviteSecret,
+  type ActorView,
+  type BaselinePart,
+  type BrowserDownstreamFrame,
+  type BrowserUpstreamFrame,
+  type LocalRoomSummary,
+  type RoomId,
+} from '@dsh-multiplayer/protocol'
+import { isOwnerPeer } from '../compat.js'
+import type { RoomManager } from '../node/room-manager.js'
+import type { RoomNode } from '../node/room-node.js'
+
+interface ClientConnState {
+  readonly ws: WebSocket
+  activeRoomId: RoomId | null
+  unsubActiveRoom: (() => void) | undefined
+}
+
+/**
+ * Local owner-only multiplexed browser channel on `/multiplayer/ws` (L1 §5.4, L2 §2.10):
+ * - Enforces `isOwnerPeer(peer)` on HTTP upgrade (`403 Forbidden` otherwise).
+ * - Sends `registry.snapshot` on open, `registry.updated` / `bindings.updated` on changes,
+ *   and streams `room.sync` + `room.push` ONLY for the client's `activeRoomId`.
+ * - Enforces strict `room.cmd` security: local human `actorId` only, strips `causeSeqs`, rejects `wake.ack`.
+ */
+export class BrowserChannel {
+  private readonly wss: WebSocketServer
+  private readonly clients = new Set<ClientConnState>()
+  private prevRoomSummaries = new Map<RoomId, LocalRoomSummary>()
+  private readonly offRooms: () => void
+  private readonly offBindings: () => void
+  private closed = false
+
+  constructor(private readonly manager: RoomManager) {
+    this.wss = new WebSocketServer({
+      noServer: true,
+      maxPayload: 4 * 1024 * 1024,
+    })
+
+    for (const r of manager.rooms.current) {
+      this.prevRoomSummaries.set(r.roomId, r)
+    }
+
+    this.offRooms = manager.rooms.subscribe((nextRooms) => {
+      if (this.closed) return
+      const nextMap = new Map<RoomId, LocalRoomSummary>(nextRooms.map(r => [r.roomId, r]))
+      let removedAny = false
+      for (const oldId of this.prevRoomSummaries.keys()) {
+        if (!nextMap.has(oldId)) {
+          removedAny = true
+          break
+        }
+      }
+
+      if (removedAny) {
+        this.prevRoomSummaries = nextMap
+        this.broadcast({
+          kind: 'registry.snapshot',
+          localNodeId: this.manager.identity.nodeId,
+          rooms: [...nextRooms],
+          bindings: [...this.manager.bindings.current],
+        })
+        return
+      }
+
+      for (const room of nextRooms) {
+        const prev = this.prevRoomSummaries.get(room.roomId)
+        if (!prev || JSON.stringify(prev) !== JSON.stringify(room)) {
+          this.broadcast({ kind: 'registry.updated', room })
+        }
+      }
+      this.prevRoomSummaries = nextMap
+    })
+
+    this.offBindings = manager.bindings.subscribe((nextBindings) => {
+      if (this.closed) return
+      this.broadcast({
+        kind: 'bindings.updated',
+        bindings: [...nextBindings],
+      })
+    })
+  }
+
+  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, peer: unknown): void {
+    if (this.closed) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 12\r\n\r\nshutting down')
+      socket.destroy()
+      return
+    }
+    if (!isOwnerPeer(peer as Parameters<typeof isOwnerPeer>[0])) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 9\r\n\r\nforbidden')
+      socket.destroy()
+      return
+    }
+    this.wss.handleUpgrade(req, socket, head, ws => this.attach(ws))
+  }
+
+  attach(ws: WebSocket): void {
+    if (this.closed) {
+      ws.close(1001, 'channel_closed')
+      return
+    }
+    const state: ClientConnState = {
+      ws,
+      activeRoomId: null,
+      unsubActiveRoom: undefined,
+    }
+    this.clients.add(state)
+
+    this.send(ws, {
+      kind: 'registry.snapshot',
+      localNodeId: this.manager.identity.nodeId,
+      rooms: [...this.manager.rooms.current],
+      bindings: [...this.manager.bindings.current],
+    })
+
+    ws.on('message', (raw) => {
+      if (this.closed) return
+      let json: unknown
+      try {
+        const text = typeof raw === 'string' ? raw : Buffer.from(raw as ArrayBuffer).toString('utf8')
+        json = JSON.parse(text)
+      } catch {
+        return
+      }
+      const parsed = BrowserUpstreamFrameSchema.safeParse(json)
+      if (!parsed.success) {
+        // If message carried a string `reqId`, surface structured validation error back to caller
+        if (typeof json === 'object' && json !== null && typeof (json as { reqId?: unknown }).reqId === 'string') {
+          this.send(ws, {
+            kind: 'registry.result',
+            reqId: (json as { reqId: string }).reqId,
+            ok: false,
+            error: redactInviteSecret(parsed.error.issues[0]?.message ?? 'Invalid browser frame'),
+          })
+        }
+        return
+      }
+      void this.handleUpstream(state, parsed.data)
+    })
+
+    ws.on('close', () => {
+      this.detach(state)
+    })
+    ws.on('error', () => {
+      this.detach(state)
+    })
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    this.offRooms()
+    this.offBindings()
+    for (const state of [...this.clients]) {
+      this.detach(state)
+      try {
+        state.ws.close(1001, 'shutdown')
+      } catch {
+        state.ws.terminate()
+      }
+    }
+    this.wss.close()
+  }
+
+  private detach(state: ClientConnState): void {
+    if (!this.clients.delete(state)) return
+    state.unsubActiveRoom?.()
+    state.unsubActiveRoom = undefined
+    state.activeRoomId = null
+  }
+
+  private async handleUpstream(state: ClientConnState, frame: BrowserUpstreamFrame): Promise<void> {
+    const { ws } = state
+    switch (frame.kind) {
+      case 'room.set_active': {
+        state.unsubActiveRoom?.()
+        state.unsubActiveRoom = undefined
+        state.activeRoomId = frame.roomId
+        if (frame.roomId !== null) {
+          const node = this.manager.getRoomNode(frame.roomId)
+          if (node) {
+            this.pushInitialRoomState(ws, frame.roomId, node)
+            const targetRoomId = frame.roomId
+            state.unsubActiveRoom = this.manager.subscribe(targetRoomId, (subFrame) => {
+              if (state.activeRoomId !== targetRoomId) return
+              if (
+                subFrame.kind === 'sync.hello'
+                || subFrame.kind === 'sync.baseline_chunk'
+                || subFrame.kind === 'sync.baseline_end'
+                || subFrame.kind === 'sync.catchup_done'
+              ) {
+                this.send(ws, { kind: 'room.sync', roomId: targetRoomId, payload: subFrame })
+              } else {
+                this.send(ws, { kind: 'room.push', roomId: targetRoomId, payload: subFrame })
+              }
+            })
+          }
+        }
+        return
+      }
+
+      case 'room.mark_read': {
+        this.manager.markRoomRead(frame.roomId, frame.upToSeq)
+        return
+      }
+
+      case 'room.cmd': {
+        const { roomId, frame: cmd } = frame
+        // 1. Reject `wake.ack` from browser (only `AgentBridge` may ack wakes, L2 §2.10)
+        if (cmd.action.type === 'wake.ack') {
+          this.send(ws, {
+            kind: 'room.cmd_result',
+            roomId,
+            result: {
+              kind: 'err',
+              reqId: cmd.reqId,
+              code: 'FORBIDDEN',
+              message: 'Browser clients are not permitted to send wake.ack',
+            },
+          })
+          return
+        }
+
+        const node = this.manager.getRoomNode(roomId)
+        if (!node) {
+          this.send(ws, {
+            kind: 'room.cmd_result',
+            roomId,
+            result: {
+              kind: 'err',
+              reqId: cmd.reqId,
+              code: 'FORBIDDEN',
+              message: `Room ${roomId} is not active`,
+            },
+          })
+          return
+        }
+
+        // 2. Verify `cmd.actorId` belongs strictly to the local human actor in `roomId` (L2 §2.10)
+        const localHuman = this.findLocalHuman(node)
+        if (!localHuman || cmd.actorId !== localHuman.actorId) {
+          this.send(ws, {
+            kind: 'room.cmd_result',
+            roomId,
+            result: {
+              kind: 'err',
+              reqId: cmd.reqId,
+              code: 'FORBIDDEN',
+              message: 'Browser commands must use the local human actorId',
+            },
+          })
+          return
+        }
+
+        // 3. Unconditionally drop `cmd.causeSeqs` so human browser actions always reset causal hop to 0!
+        const result = await node.send(localHuman.actorId, cmd.action, { reqId: cmd.reqId })
+        this.send(ws, { kind: 'room.cmd_result', roomId, result })
+        return
+      }
+
+      case 'registry.host_open':
+        await this.replyRegistry(ws, frame.reqId, async () =>
+          await this.manager.hostRoom({
+            name: frame.name,
+            mode: frame.mode,
+            ...(frame.relayUrl ? { relayUrl: frame.relayUrl } : {}),
+          }),
+        )
+        return
+
+      case 'registry.member_join':
+        await this.replyRegistry(ws, frame.reqId, async () =>
+          await this.manager.joinRoom({
+            inviteUri: frame.inviteUri,
+            ...(frame.displayName ? { displayName: frame.displayName } : {}),
+          }),
+        )
+        return
+
+      case 'registry.room_leave_or_stop':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          if (state.activeRoomId === frame.roomId) {
+            state.unsubActiveRoom?.()
+            state.unsubActiveRoom = undefined
+            state.activeRoomId = null
+          }
+          await this.manager.leaveOrStop(frame.roomId)
+          return {}
+        })
+        return
+
+      case 'registry.invite_create':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          const invite = await this.manager.createInvite(frame.roomId, {
+            ...(frame.maxUses === undefined ? {} : { maxUses: frame.maxUses }),
+            ...(frame.ttlHours === undefined ? {} : { ttlHours: frame.ttlHours }),
+          })
+          return { invite }
+        })
+        return
+
+      case 'registry.invite_revoke':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          await this.manager.revokeInvites(frame.roomId, {
+            ...(frame.rotatePsk === undefined ? {} : { rotatePsk: frame.rotatePsk }),
+          })
+          return {}
+        })
+        return
+
+      case 'registry.pairing_decide':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          await this.manager.decidePairing(frame.roomId, frame.nodeId, frame.approve)
+          return {}
+        })
+        return
+
+      case 'registry.node_kick':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          await this.manager.kickNode(frame.roomId, frame.nodeId)
+          return {}
+        })
+        return
+
+      case 'registry.bind_local_agent':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          const binding = await this.manager.bindAgent({
+            roomId: frame.roomId,
+            handle: frame.handle,
+            displayName: frame.displayName,
+            roleSummary: frame.roleSummary,
+            workspacePath: frame.workspacePath,
+            ...(frame.agentPreset === undefined ? {} : { agentPreset: frame.agentPreset }),
+            ...(frame.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: frame.dailyTokenLimit }),
+          })
+          return { binding }
+        })
+        return
+
+      case 'registry.unbind_local_agent':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          await this.manager.unbindAgent(frame.roomId, frame.actorId)
+          return {}
+        })
+        return
+
+      case 'registry.ensure_agent_session':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          const { sessionId } = await this.manager.ensureAgentSession(frame.roomId, frame.actorId)
+          return { sessionId: String(sessionId) }
+        })
+        return
+    }
+  }
+
+  private pushInitialRoomState(ws: WebSocket, roomId: RoomId, node: RoomNode): void {
+    const view = node.view.current
+    const atSeq = view.lastAppliedSeq
+    const parts: BaselinePart[] = []
+
+    if (view.room) {
+      parts.push({
+        type: 'room',
+        room: view.room,
+        nodes: [...view.nodes],
+        actors: [...view.actors],
+      })
+    }
+    parts.push({
+      type: 'channels',
+      channels: [...view.channels],
+      threads: [...view.threads],
+    })
+    for (const ch of view.channels) {
+      const page = node.readLocalMessages({ channelId: ch.channelId, limit: 50 })
+      if (page.messages.length > 0) {
+        parts.push({
+          type: 'messages',
+          channelId: ch.channelId,
+          messages: [...page.messages],
+        })
+      }
+    }
+    parts.push({
+      type: 'tasks',
+      tasks: [...view.tasks],
+      deps: [...view.taskDeps],
+    })
+    parts.push({
+      type: 'memory',
+      docs: [...view.memoryDocs],
+    })
+
+    parts.forEach((part, index) => {
+      this.send(ws, {
+        kind: 'room.sync',
+        roomId,
+        payload: {
+          kind: 'sync.baseline_chunk',
+          atSeq,
+          index,
+          part,
+        },
+      })
+    })
+    this.send(ws, {
+      kind: 'room.sync',
+      roomId,
+      payload: {
+        kind: 'sync.baseline_end',
+        atSeq,
+        totalChunks: parts.length,
+      },
+    })
+    this.send(ws, {
+      kind: 'room.sync',
+      roomId,
+      payload: {
+        kind: 'sync.catchup_done',
+        headSeq: atSeq,
+      },
+    })
+
+    // Send live presence & active agent ephemeral states
+    this.send(ws, {
+      kind: 'room.push',
+      roomId,
+      payload: {
+        kind: 'ephemeral',
+        state: {
+          type: 'presence',
+          onlineNodeIds: [...view.onlineNodeIds],
+        },
+      },
+    })
+    for (const act of view.agentActivities) {
+      this.send(ws, {
+        kind: 'room.push',
+        roomId,
+        payload: {
+          kind: 'ephemeral',
+          state: act,
+        },
+      })
+    }
+  }
+
+  private findLocalHuman(node: RoomNode): ActorView | undefined {
+    return node.view.current.actors.find(a => a.nodeId === node.localNodeId && a.kind === 'human')
+  }
+
+  private async replyRegistry(ws: WebSocket, reqId: string, run: () => Promise<unknown>): Promise<void> {
+    try {
+      const data = await run()
+      this.send(ws, { kind: 'registry.result', reqId, ok: true, data })
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err)
+      this.send(ws, {
+        kind: 'registry.result',
+        reqId,
+        ok: false,
+        error: redactInviteSecret(rawMsg).slice(0, 1000),
+      })
+    }
+  }
+
+  private broadcast(frame: BrowserDownstreamFrame): void {
+    const encoded = JSON.stringify(frame)
+    for (const c of this.clients) {
+      if (c.ws.readyState === WebSocket.OPEN) {
+        c.ws.send(encoded)
+      }
+    }
+  }
+
+  private send(ws: WebSocket, frame: BrowserDownstreamFrame): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(frame))
+    }
+  }
+}
