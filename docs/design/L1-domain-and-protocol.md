@@ -67,7 +67,7 @@ dshm://<authority>/<roomId>?m=<direct|tunnel|relay>&t=<ticketId>&h=<captainKeyFp
 | 路径 | 所在机器 | 内容 | 权限 |
 | :--- | :--- | :--- | :--- |
 | `identity.json` | 所有人 | 本机 `NodeId` 与 Ed25519 密钥对 | 0600 |
-| `rooms_registry.json` | 所有人 | 托管和加入的所有房间：`{ roomId, roomName, role, mode, authority, captainPubKeyB64, relayDoorToken?, autoConnect, lastReadSeq, lastHostedAt? }` | 0600 |
+| `rooms_registry.json` | 所有人 | 托管和加入的所有房间：`{ roomId, roomName, role, mode, authority, tls, captainPubKeyB64, relayDoorToken?, autoConnect, lastReadSeq, lastHostedAt? }`（`tls` 记录直连/中继是否走 `wss`，重连时用） | 0600 |
 | `bindings.json` | 所有人 | 以 `(roomId, actorId)` 为键：`{ handle, sessionId, workspacePath, agentPreset?, roleSummary, dailyTokenLimit }`。不同键必须对应不同的 `SessionId` | 0600 |
 | `rooms/<roomId>/secrets.json` | 队长 | PSK、中继 host 令牌、当前 `relayDoorToken` 原文 | 0600 |
 | `rooms/<roomId>/room.v1.sqlite` | 队长 | Hub 权威数据库 | 0600 |
@@ -90,7 +90,8 @@ dshm://<authority>/<roomId>?m=<direct|tunnel|relay>&t=<ticketId>&h=<captainKeyFp
   4. 写 `command_receipts`；
   5. 提交后，向本房间处于 `Live` 状态的连接广播 `(roomId, seq, event)`，并推送新唤醒。
 - `DatabaseSync` 是同步接口，会阻塞队长 dsh 的事件循环，事务内禁止网络 I/O、验签等耗时操作。
-- 一条写指令最多产生一个领域事件（5.5），即最多占用一个 `seq`；`messages.seq` 的唯一约束依赖这一点。需要同时创建多个实体时（如回复根消息时自动建 Thread），新实体随同一个事件下发。
+- 一条写指令最多产生一个领域事件（5.5），即最多占用一个 `seq`；`messages.seq` 的唯一约束依赖这一点。需要同时创建多个实体时（如回复根消息时自动建 Thread），新实体随同一个事件下发；回复已有 Thread 时，刷新了 `lastMessageAt` 的 Thread 同样随该 `message.posted` 下发。
+- `nodes.last_seen_at` 是易变字段，Hub 每条指令都会刷新但不产生事件；成员镜像中的该字段只在下次快照时更新，界面判断在线请用 `presence` 瞬态。
 - 读指令（`history.page`、`search.messages`）走只读事务，不写 `event_log` 和 `command_receipts`。
 - 业务校验失败（`CAS_CONFLICT`、`FORBIDDEN`、`NOT_FOUND` 等）时回滚业务写入，但仍把错误结果写入 `command_receipts`（`seq` 为空），重放同一 `reqId` 返回原错误，保证“至多执行一次”。限速拒绝（`RATE_LIMITED`）与帧格式错误不写回执，客户端可用同一 `reqId` 重试。
 - 单个领域事件的 JSON 序列化不得超过 112 KiB（`MAX_EVENT_PAYLOAD_BYTES`），超限整条指令返回 `VALIDATION_FAILED`。字段长度上限按字符计，多字节字符与 JSON 转义可能让字节数放大数倍，这条字节上限兜底。

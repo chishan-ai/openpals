@@ -1011,6 +1011,7 @@ export class RoomHub {
 
           let resolvedThreadId: ThreadId | undefined = action.threadId
           let newlyCreatedThread: ThreadView | undefined
+          let touchedThread: ThreadView | undefined
 
           if (action.replyToMessageId !== undefined) {
             const rootMsg = this.db
@@ -1063,6 +1064,10 @@ export class RoomHub {
               )
             }
             this.db.prepare('UPDATE threads SET last_message_at = ? WHERE thread_id = ?').run(nowMs, resolvedThreadId)
+            // L1 v6.4 §3.1: the refreshed thread rides on the same `message.posted` (still one seq)
+            touchedThread = mapThreadRow(
+              this.db.prepare('SELECT * FROM threads WHERE thread_id = ?').get(resolvedThreadId) as unknown as ThreadRow,
+            )
           }
 
           const rawMentions = extractMentions(action.bodyMd, caller.handle)
@@ -1130,10 +1135,11 @@ export class RoomHub {
           const message = mapMessageRow(
             this.db.prepare('SELECT * FROM messages WHERE message_id = ?').get(messageId) as unknown as MessageRow,
           )
+          const threadForEvent = newlyCreatedThread ?? touchedThread
           finalizeEvent(seq, {
             type: 'message.posted',
             message,
-            ...(newlyCreatedThread === undefined ? {} : { thread: newlyCreatedThread }),
+            ...(threadForEvent === undefined ? {} : { thread: threadForEvent }),
           })
 
           response = {
