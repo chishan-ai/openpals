@@ -46,6 +46,11 @@ export * from './hub/wakes.js'
 export * from './hub/room-hub.js'
 export * from './storage/local-files.js'
 export * from './node/mirror-store.js'
+export * from './transport/ws-duplex.js'
+export * from './transport/direct-transport.js'
+export * from './hub-worker/supervisor.js'
+export * from './node/sync-session.js'
+export * from './node/room-node.js'
 
 export const name = 'multiplayer-host'
 
