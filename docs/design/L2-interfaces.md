@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L2 设计（v3.5）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.6）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **v3.6 说明**：合入 M7 真机双实例验收修正：`createRoomSession` / `resumeRoomSession`（2.8）对齐 DSH `session-controller`，通过 `agentPresets.resolve(requested)` 解析缺省角色预设（如 Web/Desktop 默认 `'standard'`）并在 `setup` 中安装 `installModelSelection(agentCtx)` + `agentPresets.mount`，同时使用 `agentDefaultModel.currentSelection()` 动态属性访问器构造 `agentOptions`；`installToolGuard`（2.9）对齐 DSH LiveShare `fork-enforcement.ts:338` 放行零宿主副作用的 PTC 外层容器 `run_code`（`RUN_CODE_NAME`），同时监听 `session/event` 的 `approval/asked`，确保上游根 `ctx` 沙箱策略提前返回 `{ kind: 'ask' }` 时同样向房间广播 `waiting_local_approval`。
+>
 > **v3.5 说明**：承接 [L1 v6.5](L1-domain-and-protocol.md)。`RoomHub`（2.3）补齐 `ackResidentWakes` 签名并对 `upsertResidentAgent` 做运行期 Schema 与事件字节上限校验。
 >
 > **v3.4 说明**：承接 [L1 v6.4](L1-domain-and-protocol.md)。`RoomHub`（2.3）补齐 `upsertResidentAgent`（登记常驻公共 Agent）与 `openResidentWakes`（常驻 Agent 唤醒由 Hub 内部投递），`openWakesFor` 不再包含常驻 Agent 唤醒；`onCommitted` 监听器抛错被隔离，不影响已提交指令的返回。
@@ -341,7 +343,7 @@ interface AgentBinding {
 | 函数 | 封装的 DSH 接口 | 核实位置 |
 | :--- | :--- | :--- |
 | `onRoomAgentCreated(ctx, install)` | `ctx.on('agent/created', ({ agent }) => ...)`，命中绑定时在 `agent.ctx` 安装房间能力 | `core/agent/src/runtime-types.ts:279-291`、`experimental/liveshare/src/host/share-host.ts:459` |
-| `createRoomSession(ctx, opts)` | `workspaceRegistry.create` → `agents.create({ sessionId, meta, agentOptions: ctx.get('agentDefaultModel')?.currentSelection(), setup: 只挂预设 })` → `workspace.attachSession` → 锁定权限 → `sessionTitle?.rename` → `sessions.flush` | `experimental/webhook/src/session.ts:58, 107-128`、`schedule/src/runtime.ts:419-451` |
+| `createRoomSession(ctx, opts)` | `workspaceRegistry.create` → `agentPresets?.resolve(opts.agentPreset)` → `agents.create({ sessionId, meta, agentOptions: 动态读取 agentDefaultModel, setup: installModelSelection + agentPresets.mount })` → `workspace.attachSession`（或延迟至首轮 `turn/start`） → 锁定权限 → `sessionTitle?.rename` → `sessions.flush` | `api/session-controller/src/agent.ts:262-275, 468-476`、`experimental/webhook/src/session.ts:102-128` |
 | `ensureRoomSession(ctx, binding)` | 先 `agents.get(sessionId)`，再 `agents.resume`；捕获 `SessionPersistenceNotFoundError` 时按预留 `sessionId` 调 `createRoomSession` | `schedule/src/runtime.ts:455-463`、`core/agent/src/index.ts:138-155` |
 | `deliverToAgent(ctx, agent, msg)` | `agent.status`、`agent.steer`、`agent.followup`、`sessions.flush` | `core/agent/src/runtime-types.ts:200, 252, 261`、`core/session/src/index.ts:1088` |
 | `observeTurnCausesAndUsage(ctx, agent, cb)` | `agent.ctx.on('agent/inbox/claimed')`、`agent.ctx.on('agent/status')`、`ctx.on('session/event')` 中的 `assistant/message.usage` | `core/agent/src/runtime-types.ts:310, 329`、`core/session/src/types.ts:346-367` |

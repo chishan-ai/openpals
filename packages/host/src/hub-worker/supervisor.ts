@@ -120,7 +120,6 @@ export class HubWorkerSupervisor {
           this.listenAddress = { host: msg.host, port: msg.port }
           break
         case 'ready':
-        case 'pong':
           break
       }
     })

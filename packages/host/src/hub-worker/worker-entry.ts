@@ -38,7 +38,7 @@ export interface HubWorkerInitData {
   readonly heartbeatIntervalMs?: number
 }
 
-/** Main thread -> `hub-worker` IPC contract (L2 §2.4, plus P0 V4 `ping`/`shutdown` compatibility). */
+/** Main thread -> `hub-worker` IPC contract (L2 §2.4). */
 export type MainToWorker =
   | { t: 'listen' }
   | { t: 'rooms'; rooms: HostedRoomSecurity[] }
@@ -46,7 +46,6 @@ export type MainToWorker =
   | { t: 'send'; connKeys: string[]; frame: HubToPeerFrame }
   | { t: 'kick'; connKey: string; reason: string }
   | { t: 'relay_tokens'; roomId: RoomId; joinTokenHash: string; doorTokenHash: string }
-  | { t: 'ping'; id: string }
   | { t: 'shutdown' }
 
 /** `hub-worker` -> Main thread IPC contract (only decrypted & Zod-validated frames cross IPC, L2 §2.4). */
@@ -57,11 +56,6 @@ export type WorkerToMain =
   | { t: 'auth'; connKey: string; roomId: RoomId; req: VerifiedAuthRequest; sas?: string }
   | { t: 'frame'; connKey: string; roomId: RoomId; nodeId: NodeId; frame: SyncFrame | CommandFrame | ClientEphemeralFrame }
   | { t: 'closed'; connKey: string; roomId: RoomId; reason: string }
-  | { t: 'pong'; id: string }
-
-/** Backwards-compatible aliases kept until M7 retires P0 stubs. */
-export type WorkerInbound = MainToWorker
-export type WorkerOutbound = WorkerToMain
 
 interface ActiveWorkerConn {
   readonly connKey: string
@@ -369,11 +363,6 @@ port.on('message', (msg: MainToWorker) => {
   switch (msg.t) {
     case 'listen': {
       startInboundServer()
-      break
-    }
-
-    case 'ping': {
-      port.postMessage({ t: 'pong', id: msg.id } satisfies WorkerToMain)
       break
     }
 
