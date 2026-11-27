@@ -51,6 +51,8 @@ export * from './transport/direct-transport.js'
 export * from './hub-worker/supervisor.js'
 export * from './node/sync-session.js'
 export * from './node/room-node.js'
+export * from './storage/bindings.js'
+export * from './bridge/tools.js'
 
 export const name = 'multiplayer-host'
 
