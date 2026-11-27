@@ -1686,6 +1686,45 @@ export class RoomHub {
     return openWakesForNode(this.db, nodeId)
   }
 
+  /** Direct unthrottled read of local channel/thread history (for CaptainRoomNode & resident agents). */
+  readMessagesLocal(opts: {
+    channelId: ChannelId
+    threadId?: ThreadId
+    beforeSeq?: number
+    limit: number
+  }): { messages: MessageView[]; nextBeforeSeq?: number } {
+    const res = this.executeReadAction('local_read', {
+      type: 'history.page',
+      channelId: opts.channelId,
+      ...(opts.threadId === undefined ? {} : { threadId: opts.threadId }),
+      ...(opts.beforeSeq === undefined ? {} : { beforeSeq: opts.beforeSeq }),
+      limit: Math.min(100, Math.max(1, opts.limit)),
+    })
+    if (res.kind !== 'ack') return { messages: [] }
+    return res.data as { messages: MessageView[]; nextBeforeSeq?: number }
+  }
+
+  /** Direct unthrottled full-text/LIKE message search (for CaptainRoomNode & resident agents). */
+  searchMessagesLocal(opts: {
+    query: string
+    channelId?: ChannelId
+    threadId?: ThreadId
+    beforeSeq?: number
+    limit: number
+  }): { messages: MessageView[]; nextBeforeSeq?: number } {
+    if (opts.query.trim() === '') return { messages: [] }
+    const res = this.executeReadAction('local_search', {
+      type: 'search.messages',
+      query: opts.query,
+      ...(opts.channelId === undefined ? {} : { channelId: opts.channelId }),
+      ...(opts.threadId === undefined ? {} : { threadId: opts.threadId }),
+      ...(opts.beforeSeq === undefined ? {} : { beforeSeq: opts.beforeSeq }),
+      limit: Math.min(100, Math.max(1, opts.limit)),
+    })
+    if (res.kind !== 'ack') return { messages: [] }
+    return res.data as { messages: MessageView[]; nextBeforeSeq?: number }
+  }
+
   actorNodeId(actorId: ActorId): NodeId | undefined {
     const row = this.db.prepare('SELECT node_id FROM actors WHERE actor_id = ?').get(actorId) as
       | { node_id: string }

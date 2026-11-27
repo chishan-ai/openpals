@@ -5,6 +5,7 @@ import {
   type ActorId,
   type ActorView,
   type AgentActivityState,
+  type ChannelId,
   type ChannelView,
   type CommandAction,
   type CommandResultFrame,
@@ -21,6 +22,7 @@ import {
   type SyncFrame,
   type TaskDepView,
   type TaskView,
+  type ThreadId,
   type ThreadView,
   type WakeView,
 } from '@dsh-multiplayer/protocol'
@@ -33,7 +35,7 @@ import {
 } from '@dsh-multiplayer/protocol/node'
 import type { RoomHub } from '../hub/room-hub.js'
 import type { HubSyncCoordinator } from './sync-session.js'
-import { MirrorBaselineError, MirrorSeqGapError, MirrorStore } from './mirror-store.js'
+import { MirrorBaselineError, MirrorSeqGapError, MirrorStore, type MessagePage } from './mirror-store.js'
 import type { RoomRegistryStore } from '../storage/local-files.js'
 import type { ConnectEndpoint, Transport } from '../transport/direct-transport.js'
 
@@ -95,6 +97,8 @@ export interface RoomNode {
 
   send(actorId: ActorId, action: CommandAction, opts?: { causeSeqs?: number[]; reqId?: string }): Promise<CommandResultFrame>
   sendActivity(state: AgentActivityState): void
+  readLocalMessages(opts: { channelId: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }): MessagePage
+  searchLocalMessages(opts: { query: string; channelId?: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }): MessagePage
   onWake(listener: (wake: WakeView) => void): () => void
   ackWakes(wakeIds: string[]): void
   markRead(upToSeq: number): void
@@ -193,6 +197,14 @@ export class CaptainRoomNode implements RoomNode {
   sendActivity(state: AgentActivityState): void {
     if (this.closed) return
     this.opts.hub.acceptEphemeral(this.localNodeId, { kind: 'ephemeral', state })
+  }
+
+  readLocalMessages(opts: { channelId: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }): MessagePage {
+    return this.opts.hub.readMessagesLocal(opts)
+  }
+
+  searchLocalMessages(opts: { query: string; channelId?: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }): MessagePage {
+    return this.opts.hub.searchMessagesLocal(opts)
   }
 
   onWake(listener: (wake: WakeView) => void): () => void {
@@ -394,6 +406,14 @@ export class MemberRoomNode implements RoomNode {
   sendActivity(state: AgentActivityState): void {
     if (this.closed || this.connection.current !== 'connected' || !this.activeChannel) return
     this.activeChannel.send({ kind: 'ephemeral', state })
+  }
+
+  readLocalMessages(opts: { channelId: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }): MessagePage {
+    return this.opts.mirror.listMessages(opts)
+  }
+
+  searchLocalMessages(opts: { query: string; channelId?: ChannelId; threadId?: ThreadId; beforeSeq?: number; limit: number }): MessagePage {
+    return this.opts.mirror.searchMessages(opts)
   }
 
   onWake(listener: (wake: WakeView) => void): () => void {

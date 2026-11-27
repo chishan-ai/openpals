@@ -14,8 +14,11 @@ import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import type { Session, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-system-prompt'
-import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { PreToolDecision, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
+
+export { defineTool }
 import type {} from '@deepseek-ai/dsh-workspace'
 import type { ChannelId, Handle, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
 
@@ -38,6 +41,8 @@ declare module '@deepseek-ai/dsh-llm' {
       readonly form: 'notice'
       readonly summary: string
       readonly roomId: RoomId
+      readonly channelId?: ChannelId
+      readonly threadId?: ThreadId
       readonly triggerSeqs: readonly number[]
       readonly wakeIds: readonly string[]
     }
@@ -74,6 +79,19 @@ const READ_ONLY_GLOBAL_TOOLS = new Set([
   'subagent',
   'subagent_fork',
 ])
+
+/** Brand a deterministic string into a DSH `SessionId`. */
+export function brandSessionId(raw: string): SessionId {
+  return brandString<SessionId>(raw)
+}
+
+/** Register scoped `ToolDefinition`s onto `agentCtx.tools` (keeps `@deepseek-ai/dsh-tools` isolated inside `compat.ts`). */
+export function registerScopedRoomTools(agentCtx: Context, tools: readonly ToolDefinition[]): () => void {
+  const disposers = tools.map(t => agentCtx.tools.register(t))
+  return () => {
+    for (const d of disposers.reverse()) d()
+  }
+}
 
 /** Verify `/multiplayer/ws` upgrade peer belongs to the local Host owner (L2 §2.8, §2.10). */
 export function isOwnerPeer(peer: PeerScope | undefined): boolean {
@@ -259,26 +277,49 @@ export function installToolGuard(
   }
 }
 
+export interface ClaimedTurnContext {
+  readonly causeSeqs: number[]
+  readonly channelId?: ChannelId
+  readonly threadId?: ThreadId
+}
+
 /**
- * Track per-turn claimed `triggerSeqs` (`agent/inbox/claimed`) and `assistant/message` token usage
- * (`session/event`) per L2 v3 §2.7 & §2.8 (M2, M3).
+ * Track per-turn claimed `triggerSeqs` + wakeup `channelId`/`threadId` (`agent/inbox/claimed`)
+ * and `assistant/message` token usage (`session/event`) per L2 v3 §2.7 & §2.8 (M2, M3).
  */
 export function observeTurnCausesAndUsage(
   ctx: Context,
   agent: Agent,
   onTokens?: (totalTokens: number) => void,
-): { getCurrentCauses: () => number[]; dispose: () => void } {
+): {
+  getCurrentCauses: () => number[]
+  getCurrentTurnContext: () => ClaimedTurnContext
+  dispose: () => void
+} {
   let currentTurn = -1
   const currentCauses = new Set<number>()
+  let currentChannelId: ChannelId | undefined
+  let currentThreadId: ThreadId | undefined
 
   const offClaimed = agent.ctx.on('agent/inbox/claimed', ({ message, turn }) => {
     if (turn !== currentTurn) {
       currentCauses.clear()
+      currentChannelId = undefined
+      currentThreadId = undefined
       currentTurn = turn
     }
-    const src = message.source as { kind?: string; triggerSeqs?: readonly number[] }
-    if ((src.kind === 'room-message' || src.kind === 'room-notice') && Array.isArray(src.triggerSeqs)) {
-      for (const seq of src.triggerSeqs) currentCauses.add(seq)
+    const src = message.source as {
+      kind?: string
+      triggerSeqs?: readonly number[]
+      channelId?: ChannelId
+      threadId?: ThreadId
+    }
+    if (src.kind === 'room-message' || src.kind === 'room-notice') {
+      if (Array.isArray(src.triggerSeqs)) {
+        for (const seq of src.triggerSeqs) currentCauses.add(seq)
+      }
+      if (src.channelId !== undefined) currentChannelId = src.channelId
+      if (src.threadId !== undefined) currentThreadId = src.threadId
     }
   })
 
@@ -293,6 +334,11 @@ export function observeTurnCausesAndUsage(
 
   return {
     getCurrentCauses: () => [...currentCauses],
+    getCurrentTurnContext: () => ({
+      causeSeqs: [...currentCauses],
+      ...(currentChannelId === undefined ? {} : { channelId: currentChannelId }),
+      ...(currentThreadId === undefined ? {} : { threadId: currentThreadId }),
+    }),
     dispose: () => {
       offEvent()
       offClaimed()
@@ -321,6 +367,12 @@ export async function createRoomSession(
     handle: string
     agentPreset?: string
     resident?: boolean
+    /**
+     * Blank-session anti-hijack (L2 v3.5 §2.7): when opened manually before Turn 1 starts,
+     * defer `workspace.attachSession` until the first `turn/start` event so DSH's "New Chat"
+     * button never reuses this blank room session.
+     */
+    deferWorkspaceAttach?: boolean
   },
 ): Promise<AgentHandle> {
   const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
@@ -342,7 +394,19 @@ export async function createRoomSession(
     },
   })
 
-  await workspace.attachSession(sessionId)
+  const hasStartedTurn = handle.agent.session.snapshotEvents().some(e => e.type === 'turn/start')
+  if (opts.deferWorkspaceAttach && !hasStartedTurn) {
+    const offTurn = ctx.on('session/event', (session, event) => {
+      if (session.id === sessionId && event.type === 'turn/start') {
+        offTurn()
+        void workspace.attachSession(sessionId)
+      }
+    })
+    ctx.effect(() => offTurn)
+  } else {
+    await workspace.attachSession(sessionId)
+  }
+
   if (opts.resident) {
     lockResidentPermissions(handle.agent.session)
   } else {
@@ -384,6 +448,7 @@ export async function ensureRoomSession(
     handle: string
     agentPreset?: string
     resident?: boolean
+    deferWorkspaceAttach?: boolean
   },
 ): Promise<{ agent: Agent; handle?: AgentHandle; created: boolean }> {
   try {
@@ -454,6 +519,8 @@ export function buildRoomUserMessage(params: {
 
 export function buildRoomNoticeMessage(params: {
   roomId: RoomId
+  channelId?: ChannelId
+  threadId?: ThreadId
   summary: string
   detail: string
   triggerSeqs: readonly number[]
@@ -466,6 +533,8 @@ export function buildRoomNoticeMessage(params: {
       form: 'notice',
       summary: boundContextSummary(params.summary),
       roomId: params.roomId,
+      ...(params.channelId === undefined ? {} : { channelId: params.channelId }),
+      ...(params.threadId === undefined ? {} : { threadId: params.threadId }),
       triggerSeqs: params.triggerSeqs,
       wakeIds: params.wakeIds,
     },
