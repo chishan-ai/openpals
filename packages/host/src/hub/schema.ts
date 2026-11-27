@@ -1,7 +1,12 @@
 import { DatabaseSync } from 'node:sqlite'
 
+export const MAX_RETAINED_EVENTS = 10_000
+export const MAX_RETAINED_RECEIPTS = 5_000
+export const ACKED_WAKE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+
 /**
- * Exact Hub SQLite DDL from `docs/design/L1-domain-and-protocol.md` §3.2 (v6.2).
+ * Exact Hub SQLite DDL from `docs/design/L1-domain-and-protocol.md` §3.2 (v6.3):
+ * 13 STRICT tables + 1 FTS5 trigram virtual table + 3 sync triggers.
  */
 export const HUB_SCHEMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -169,6 +174,8 @@ CREATE TABLE IF NOT EXISTS command_receipts (
   PRIMARY KEY (node_id, req_id)
 ) STRICT;
 
+CREATE INDEX IF NOT EXISTS idx_command_receipts_created ON command_receipts(created_at);
+
 CREATE TABLE IF NOT EXISTS event_log (
   seq                      INTEGER PRIMARY KEY AUTOINCREMENT,
   event_type               TEXT NOT NULL,
@@ -178,13 +185,65 @@ CREATE TABLE IF NOT EXISTS event_log (
 ) STRICT;
 `
 
-/** Escape user query for FTS5 trigram phrase matching (L1 §3.4). */
+/** Escape >= 3 char user query for FTS5 trigram phrase matching (L1 §3.4). */
 export function escapeTrigramPhrase(query: string): string {
   return `"${query.replaceAll('"', '""')}"`
 }
 
+/** Escape < 3 char user query for `LIKE ? ESCAPE '\'` substring matching (L1 §3.4). */
+export function escapeLikePattern(query: string): string {
+  return `%${query.replace(/[\\%_]/g, ch => `\\${ch}`)}%`
+}
+
 /**
- * Run L1 §3.2 schema creation and verify Chinese trigram FTS5 + special-char escaping (P0 V4).
+ * Enforce L1 §3.3 retention bounds:
+ * - `event_log`: keep latest `maxEvents` rows (default 10,000)
+ * - `command_receipts`: keep latest `maxReceipts` rows (default 5,000)
+ * - `pending_wakes`: delete acked rows older than `ackedWakeRetentionMs` (default 7 days)
+ */
+export function pruneHubRetention(
+  db: DatabaseSync,
+  opts: {
+    nowMs: number
+    maxEvents?: number
+    maxReceipts?: number
+    ackedWakeRetentionMs?: number
+  },
+): void {
+  const maxEvents = opts.maxEvents ?? MAX_RETAINED_EVENTS
+  const maxReceipts = opts.maxReceipts ?? MAX_RETAINED_RECEIPTS
+  const wakeCutoff = opts.nowMs - (opts.ackedWakeRetentionMs ?? ACKED_WAKE_RETENTION_MS)
+
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const maxSeqRow = db.prepare('SELECT MAX(seq) AS max_seq FROM event_log').get() as { max_seq: number | null } | undefined
+    if (maxSeqRow?.max_seq !== null && maxSeqRow?.max_seq !== undefined && maxSeqRow.max_seq > maxEvents) {
+      db.prepare('DELETE FROM event_log WHERE seq <= ?').run(maxSeqRow.max_seq - maxEvents)
+    }
+
+    const receiptCount = (
+      db.prepare('SELECT COUNT(*) AS cnt FROM command_receipts').get() as { cnt: number }
+    ).cnt
+    if (receiptCount > maxReceipts) {
+      const toDelete = receiptCount - maxReceipts
+      db.prepare(`
+        DELETE FROM command_receipts
+        WHERE rowid IN (
+          SELECT rowid FROM command_receipts ORDER BY created_at ASC, rowid ASC LIMIT ?
+        )
+      `).run(toDelete)
+    }
+
+    db.prepare('DELETE FROM pending_wakes WHERE acked_at IS NOT NULL AND acked_at <= ?').run(wakeCutoff)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+/**
+ * Run L1 §3.2 schema creation and verify Chinese trigram FTS5 + special-char escaping (T0 V4).
  */
 export function verifyHubSchema(dbPath: string): { ok: boolean; ftsHits: number } {
   const db = new DatabaseSync(dbPath)
@@ -195,13 +254,13 @@ export function verifyHubSchema(dbPath: string): { ok: boolean; ftsHits: number 
       const now = Date.now()
       db.exec('BEGIN IMMEDIATE')
       db.prepare('INSERT INTO room_meta (id, room_id, name, captain_node_id, created_at) VALUES (1, ?, ?, ?, ?)').run(
-        'room_p0', 'P0 验证房间', 'node_p0cap', now,
+        'room_p0', 'P0 验证房间', 'node_0123456789abcdef', now,
       )
       db.prepare('INSERT INTO nodes (node_id, public_key_b64, display_name, role, status, joined_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-        'node_p0cap', 'cDBfa2V5', 'Alice', 'captain', 'active', now, now,
+        'node_0123456789abcdef', 'cDBfa2V5', 'Alice', 'captain', 'active', now, now,
       )
       db.prepare('INSERT INTO actors (actor_id, node_id, kind, handle, display_name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-        'act_alice', 'node_p0cap', 'human', 'alice', 'Alice', now,
+        'act_alice', 'node_0123456789abcdef', 'human', 'alice', 'Alice', now,
       )
       db.prepare('INSERT INTO channels (channel_id, name, created_by_actor_id, created_at) VALUES (?, ?, ?, ?)').run(
         'ch_general', 'general', 'act_alice', now,
