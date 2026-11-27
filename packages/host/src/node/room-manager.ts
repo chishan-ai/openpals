@@ -1,0 +1,677 @@
+import { rmSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '../compat.js'
+import {
+  createRoomId,
+  formatInviteUri,
+  parseInviteUri,
+  type ActorId,
+  type ActorView,
+  type CommandAction,
+  type CommandResultFrame,
+  type Handle,
+  type InviteMode,
+  type LocalAgentBinding,
+  type LocalRoomSummary,
+  type NodeId,
+  type PushFrame,
+  type RoomId,
+  type SyncFrame,
+} from '@dsh-multiplayer/protocol'
+import {
+  computePublicKeyFingerprint,
+  generatePsk,
+  type NodeIdentity,
+} from '@dsh-multiplayer/protocol/node'
+import { AgentBridge } from '../bridge/agent-bridge.js'
+import { RoomHub } from '../hub/room-hub.js'
+import { HubWorkerSupervisor } from '../hub-worker/supervisor.js'
+import { MirrorStore } from './mirror-store.js'
+import {
+  CaptainRoomNode,
+  MemberRoomNode,
+  MutableObservable,
+  type Observable,
+  type RoomNode,
+} from './room-node.js'
+import { HubSyncCoordinator } from './sync-session.js'
+import { AgentBindingsStore } from '../storage/bindings.js'
+import {
+  RoomRegistryStore,
+  ensurePrivateDir,
+  loadOrCreateIdentity,
+  readRoomSecrets,
+  roomDir,
+  writeRoomSecrets,
+} from '../storage/local-files.js'
+import { DirectTransport, type Transport } from '../transport/direct-transport.js'
+
+export interface BindAgentRequest {
+  readonly roomId: RoomId
+  readonly handle: Handle
+  readonly displayName: string
+  readonly roleSummary: string
+  readonly workspacePath: string
+  readonly agentPreset?: string
+  readonly dailyTokenLimit?: number
+}
+
+export interface RoomManagerOptions {
+  readonly ctx: Context
+  readonly dataDir?: string
+  readonly displayName?: string
+  readonly listenHost?: string
+  readonly listenPort?: number
+  readonly hostRoom?: string
+  readonly joinInvite?: string
+  readonly relayUrl?: string
+  readonly coalesceWindowMs?: number
+  readonly now?: () => number
+  readonly transportFactory?: (mode: InviteMode) => Transport
+}
+
+interface HostedRoomBundle {
+  readonly kind: 'captain'
+  readonly roomId: RoomId
+  readonly hub: RoomHub
+  psk: Uint8Array
+  readonly coordinator: HubSyncCoordinator
+  readonly node: CaptainRoomNode
+  readonly offSummary: () => void
+  readonly offWake: () => void
+}
+
+interface JoinedRoomBundle {
+  readonly kind: 'member'
+  readonly roomId: RoomId
+  readonly mirror: MirrorStore
+  readonly node: MemberRoomNode
+  readonly offSummary: () => void
+  readonly offWake: () => void
+}
+
+type ActiveRoomBundle = HostedRoomBundle | JoinedRoomBundle
+
+function defaultDisplayName(): string {
+  try {
+    const u = userInfo().username?.trim()
+    if (u) return u
+  } catch {
+    // Fallback below
+  }
+  return 'Member'
+}
+
+/**
+ * Multi-room container managing hosted `RoomHub`s, joined `MemberRoomNode`s, shared `HubWorkerSupervisor`,
+ * and `AgentBridge` lifecycle on a single DSH Host instance (L2 v3.5 §2.2).
+ */
+export class RoomManager {
+  readonly dataDir: string
+  readonly identity: NodeIdentity
+  readonly registry: RoomRegistryStore
+  readonly bindingsStore: AgentBindingsStore
+  readonly agentBridge: AgentBridge
+
+  readonly rooms: MutableObservable<readonly LocalRoomSummary[]>
+  readonly bindings: MutableObservable<readonly LocalAgentBinding[]>
+
+  private readonly ctx: Context
+  private readonly defaultName: string
+  private readonly supervisor: HubWorkerSupervisor
+  private readonly transportFactory: (mode: InviteMode) => Transport
+  private readonly activeRooms = new Map<RoomId, ActiveRoomBundle>()
+  private readonly now: () => number
+  private disposed = false
+
+  constructor(private readonly opts: RoomManagerOptions) {
+    this.ctx = opts.ctx
+    this.now = opts.now ?? (() => Date.now())
+    this.dataDir = opts.dataDir ?? join(process.env['DSH_HOME'] ?? join(homedir(), '.dsh'), 'multiplayer')
+    ensurePrivateDir(this.dataDir)
+
+    this.defaultName = opts.displayName?.trim() || defaultDisplayName()
+    this.identity = loadOrCreateIdentity(this.dataDir, this.now())
+    this.registry = new RoomRegistryStore(this.dataDir)
+    this.bindingsStore = new AgentBindingsStore(this.dataDir)
+
+    this.supervisor = new HubWorkerSupervisor({
+      listenHost: opts.listenHost,
+      listenPort: opts.listenPort ?? 0,
+    })
+
+    const directTransport = new DirectTransport()
+    this.transportFactory = opts.transportFactory ?? ((mode) => {
+      if (mode === 'direct' || mode === 'tunnel') return directTransport
+      throw new Error(`Transport mode "${mode}" requires M5b RelayTransport`)
+    })
+
+    this.rooms = new MutableObservable<readonly LocalRoomSummary[]>(this.computeRoomSummaries())
+    this.bindings = new MutableObservable<readonly LocalAgentBinding[]>(this.bindingsStore.list())
+
+    // 1. Register `agent/created` hook BEFORE any session or room resumes (L2 §2.2 line 164)
+    this.agentBridge = new AgentBridge({
+      ctx: this.ctx,
+      bindingsStore: this.bindingsStore,
+      getRoomNode: id => this.activeRooms.get(id)?.node,
+      coalesceWindowMs: opts.coalesceWindowMs,
+      now: this.now,
+      onBindingsChanged: () => {
+        if (!this.disposed) this.bindings.set(this.bindingsStore.list())
+      },
+    })
+  }
+
+  get workerPort(): number {
+    return this.supervisor.address?.port ?? 0
+  }
+
+  getRoomNode(roomId: RoomId): RoomNode | undefined {
+    return this.activeRooms.get(roomId)?.node
+  }
+
+  /** Boot startup flow: restore `autoConnect` rooms, then apply `hostRoom` / `joinInvite` startup args. */
+  async start(): Promise<void> {
+    const entries = this.registry.list().filter(e => e.autoConnect)
+    for (const entry of entries) {
+      try {
+        if (entry.role === 'captain') {
+          await this.openHostedRoomInternal({
+            existingRoomId: entry.roomId,
+            name: entry.roomName,
+            mode: entry.mode,
+          })
+        } else {
+          this.mountMemberRoomInternal({
+            roomId: entry.roomId,
+            displayName: this.defaultName,
+          })
+        }
+      } catch (err) {
+        this.ctx.logger?.warn?.(`multiplayer: failed auto-connecting room ${entry.roomId}: ${String(err)}`)
+      }
+    }
+
+    if (this.opts.hostRoom?.trim()) {
+      const mode: InviteMode = this.opts.relayUrl ? 'relay' : 'direct'
+      await this.hostRoom({
+        name: this.opts.hostRoom.trim(),
+        mode,
+        ...(this.opts.relayUrl ? { relayUrl: this.opts.relayUrl } : {}),
+      })
+    }
+
+    if (this.opts.joinInvite?.trim()) {
+      await this.joinRoom({
+        inviteUri: this.opts.joinInvite.trim(),
+        displayName: this.defaultName,
+      })
+    }
+  }
+
+  async hostRoom(req: {
+    name: string
+    mode: InviteMode
+    relayUrl?: string
+  }): Promise<{ roomId: RoomId; invite: string }> {
+    const cleanName = req.name.trim()
+    if (!cleanName) throw new Error('Room name must not be empty')
+
+    // L2 §2.2: if a hosted room with the same name already exists on this machine, reopen it!
+    const existingEntry = this.registry.list().find(e => e.role === 'captain' && e.roomName === cleanName)
+    const bundle = await this.openHostedRoomInternal({
+      existingRoomId: existingEntry?.roomId,
+      name: cleanName,
+      mode: req.mode,
+      relayUrl: req.relayUrl,
+    })
+
+    const invite = await this.createInvite(bundle.roomId)
+    return { roomId: bundle.roomId, invite }
+  }
+
+  async joinRoom(req: {
+    inviteUri: string
+    displayName?: string
+  }): Promise<{ roomId: RoomId }> {
+    const target = parseInviteUri(req.inviteUri)
+    const existing = this.activeRooms.get(target.roomId)
+    if (existing) {
+      if (existing.kind === 'captain') {
+        throw new Error(`Room ${target.roomId} is already hosted on this machine`)
+      }
+      this.teardownActiveRoom(target.roomId)
+    }
+
+    // Seed registry metadata (captainPubKeyB64 is filled once handshake succeeds)
+    const prevReg = this.registry.get(target.roomId)
+    if (prevReg) {
+      this.registry.update(target.roomId, {
+        mode: target.mode,
+        authority: target.authority,
+        tls: target.tls,
+        autoConnect: true,
+      })
+    }
+
+    this.mountMemberRoomInternal({
+      roomId: target.roomId,
+      displayName: req.displayName?.trim() || this.defaultName,
+      initialInvite: target,
+    })
+    return { roomId: target.roomId }
+  }
+
+  async leaveOrStop(roomId: RoomId): Promise<void> {
+    const reg = this.registry.get(roomId)
+    const active = this.activeRooms.get(roomId)
+    const isCaptain = active?.kind === 'captain' || reg?.role === 'captain'
+
+    if (isCaptain) {
+      // Captain: stop hosting & mark `autoConnect: false`, preserving `room.v1.sqlite` & `secrets.json` (L2 §2.2)
+      this.teardownActiveRoom(roomId)
+      if (reg) {
+        this.registry.update(roomId, { autoConnect: false })
+      }
+      this.refreshRoomsObservable()
+      return
+    }
+
+    // Member: unbind local agents, close mirror, delete local mirror directory & registry entry
+    this.agentBridge.removeAllForRoom(roomId)
+    this.teardownActiveRoom(roomId)
+    this.registry.remove(roomId)
+    rmSync(roomDir(this.dataDir, roomId), { recursive: true, force: true })
+    this.refreshRoomsObservable()
+  }
+
+  async createInvite(roomId: RoomId, opts?: { maxUses?: number; ttlHours?: number }): Promise<string> {
+    const bundle = this.requireHostedRoom(roomId)
+    const reg = this.registry.get(roomId)
+    const mode = reg?.mode ?? 'direct'
+    const authority = mode === 'direct' ? this.supervisor.authority : (reg?.authority ?? this.supervisor.authority)
+    const ttlMs = opts?.ttlHours !== undefined ? opts.ttlHours * 3_600_000 : undefined
+    const ticket = bundle.hub.createTicket({
+      maxUses: opts?.maxUses,
+      ttlMs,
+    })
+
+    return formatInviteUri({
+      mode,
+      authority,
+      roomId,
+      ticketId: ticket.ticketId,
+      captainKeyFp: computePublicKeyFingerprint(this.identity.publicKeyRaw),
+      psk: bundle.psk,
+      tls: reg?.tls ?? false,
+    })
+  }
+
+  async revokeInvites(roomId: RoomId, opts?: { rotatePsk?: boolean }): Promise<void> {
+    const bundle = this.requireHostedRoom(roomId)
+    bundle.hub.revokeOpenTickets()
+    if (opts?.rotatePsk) {
+      const nextPsk = generatePsk()
+      bundle.psk = nextPsk
+      const prevSecrets = readRoomSecrets(this.dataDir, roomId)
+      writeRoomSecrets(this.dataDir, {
+        roomId,
+        psk: nextPsk,
+        relayDoorToken: bundle.hub.relayDoorToken,
+        ...(prevSecrets?.relayHostToken ? { relayHostToken: prevSecrets.relayHostToken } : {}),
+      })
+      bundle.coordinator.updateSecurity({
+        roomId,
+        psk: nextPsk,
+        captainPrivateKeyPkcs8: this.identity.privateKeyPkcs8,
+      })
+    }
+  }
+
+  async decidePairing(roomId: RoomId, nodeId: NodeId, approve: boolean): Promise<void> {
+    const bundle = this.requireHostedRoom(roomId)
+    bundle.coordinator.decidePairing(nodeId, approve)
+    this.refreshRoomsObservable()
+  }
+
+  async kickNode(roomId: RoomId, nodeId: NodeId): Promise<void> {
+    const bundle = this.requireHostedRoom(roomId)
+    const res = bundle.coordinator.kickNode(nodeId)
+    if (res.ok) {
+      const prevSecrets = readRoomSecrets(this.dataDir, roomId)
+      writeRoomSecrets(this.dataDir, {
+        roomId,
+        psk: bundle.psk,
+        relayDoorToken: res.newRelayDoorToken,
+        ...(prevSecrets?.relayHostToken ? { relayHostToken: prevSecrets.relayHostToken } : {}),
+      })
+      if (this.registry.get(roomId)) {
+        this.registry.update(roomId, { relayDoorToken: res.newRelayDoorToken })
+      }
+    }
+    this.refreshRoomsObservable()
+  }
+
+  async bindAgent(req: BindAgentRequest): Promise<LocalAgentBinding> {
+    const bundle = this.activeRooms.get(req.roomId)
+    if (!bundle) {
+      throw new Error(`Room ${req.roomId} is not active`)
+    }
+    const humanActor = this.findLocalHumanActor(bundle.node)
+    if (!humanActor) {
+      throw new Error(`Room ${req.roomId} is not connected yet (human actor unavailable)`)
+    }
+
+    const existingForHandle = this.bindingsStore
+      .listForRoom(req.roomId)
+      .find(b => b.handle === req.handle)
+
+    const res = await bundle.node.send(humanActor.actorId, {
+      type: 'actor.upsert_agent',
+      ...(existingForHandle ? { actorId: existingForHandle.actorId } : {}),
+      handle: req.handle,
+      displayName: req.displayName.trim(),
+      roleSummary: req.roleSummary,
+    })
+    if (res.kind === 'err') {
+      throw new Error(`${res.code}: ${res.message}`)
+    }
+
+    const actor = (res.data as { actor: ActorView }).actor
+    const binding = this.agentBridge.registerBinding({
+      roomId: req.roomId,
+      actorId: actor.actorId,
+      handle: actor.handle,
+      displayName: actor.displayName,
+      roleSummary: actor.roleSummary,
+      workspacePath: req.workspacePath,
+      agentPreset: req.agentPreset,
+      dailyTokenLimit: req.dailyTokenLimit,
+    })
+
+    // Deliver any open wakes that arrived for this actor before binding completed
+    if (bundle.kind === 'captain') {
+      for (const wake of bundle.hub.openWakesFor(this.identity.nodeId)) {
+        if (wake.targetActorId === actor.actorId) {
+          this.agentBridge.enqueueWake(req.roomId, wake)
+        }
+      }
+    }
+
+    return binding
+  }
+
+  async unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void> {
+    const bundle = this.activeRooms.get(roomId)
+    if (bundle) {
+      const humanActor = this.findLocalHumanActor(bundle.node)
+      if (humanActor && (bundle.node.connection.current === 'hosting' || bundle.node.connection.current === 'connected')) {
+        await bundle.node.send(humanActor.actorId, {
+          type: 'actor.set_enabled',
+          targetActorId: actorId,
+          enabled: false,
+        })
+      }
+    }
+    this.agentBridge.removeBinding(roomId, actorId)
+  }
+
+  async ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<{ sessionId: SessionId }> {
+    return await this.agentBridge.ensureSession(roomId, actorId)
+  }
+
+  markRoomRead(roomId: RoomId, upToSeq: number): void {
+    const active = this.activeRooms.get(roomId)
+    if (active) {
+      active.node.markRead(upToSeq)
+    } else if (this.registry.get(roomId)) {
+      this.registry.markRead(roomId, upToSeq)
+    }
+    this.refreshRoomsObservable()
+  }
+
+  async command(roomId: RoomId, actorId: ActorId, action: CommandAction): Promise<CommandResultFrame> {
+    const active = this.activeRooms.get(roomId)
+    if (!active) {
+      return {
+        kind: 'err',
+        reqId: 'room_inactive',
+        code: 'FORBIDDEN',
+        message: `Room ${roomId} is not active`,
+      }
+    }
+    return await active.node.send(actorId, action)
+  }
+
+  subscribe(roomId: RoomId, listener: (frame: SyncFrame | PushFrame) => void): () => void {
+    const active = this.activeRooms.get(roomId)
+    if (!active) return () => {}
+    return active.node.subscribeFrames(listener)
+  }
+
+  async close(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    await this.agentBridge.dispose()
+    for (const roomId of [...this.activeRooms.keys()]) {
+      this.teardownActiveRoom(roomId)
+    }
+    await this.supervisor.close()
+    this.rooms.clearListeners()
+    this.bindings.clearListeners()
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internal helpers
+  // ---------------------------------------------------------------------------
+
+  private async openHostedRoomInternal(params: {
+    existingRoomId?: RoomId
+    name: string
+    mode: InviteMode
+    relayUrl?: string
+  }): Promise<HostedRoomBundle> {
+    if (params.existingRoomId) {
+      const alreadyActive = this.activeRooms.get(params.existingRoomId)
+      if (alreadyActive?.kind === 'captain') {
+        const reg = this.registry.get(params.existingRoomId)
+        const nextAuthority = params.mode === 'relay' && params.relayUrl
+          ? new URL(params.relayUrl).host
+          : reg?.authority
+        if (reg && reg.mode === params.mode && (!nextAuthority || reg.authority === nextAuthority)) {
+          return alreadyActive
+        }
+        this.teardownActiveRoom(params.existingRoomId)
+      }
+    }
+
+    await this.supervisor.start()
+
+    const targetRoomId = params.existingRoomId ?? createRoomId(this.now())
+    const hub = params.existingRoomId
+      ? RoomHub.open(roomDir(this.dataDir, targetRoomId), { now: this.now })
+      : RoomHub.open(roomDir(this.dataDir, targetRoomId), {
+          roomId: targetRoomId,
+          name: params.name,
+          captain: {
+            nodeId: this.identity.nodeId,
+            publicKeyB64: this.identity.publicKeyB64,
+            displayName: this.defaultName,
+          },
+          now: this.now,
+        })
+
+    const roomId = hub.roomMeta.roomId
+    const existingSecrets = readRoomSecrets(this.dataDir, roomId)
+    const psk = existingSecrets?.psk ?? generatePsk()
+    if (existingSecrets?.relayDoorToken) {
+      hub.rotateRelayDoorToken(existingSecrets.relayDoorToken)
+    }
+    writeRoomSecrets(this.dataDir, {
+      roomId,
+      psk,
+      relayDoorToken: hub.relayDoorToken,
+      ...(existingSecrets?.relayHostToken ? { relayHostToken: existingSecrets.relayHostToken } : {}),
+    })
+
+    const authority = params.mode === 'relay' && params.relayUrl
+      ? new URL(params.relayUrl).host
+      : this.supervisor.authority
+    const tls = params.mode === 'relay' && params.relayUrl
+      ? params.relayUrl.startsWith('wss://') || params.relayUrl.startsWith('https://')
+      : false
+
+    const prevReg = this.registry.get(roomId)
+    this.registry.upsert({
+      roomId,
+      roomName: hub.roomMeta.name,
+      role: 'captain',
+      mode: params.mode,
+      authority,
+      tls,
+      captainPubKeyB64: this.identity.publicKeyB64,
+      relayDoorToken: hub.relayDoorToken,
+      autoConnect: true,
+      lastReadSeq: prevReg?.lastReadSeq ?? 0,
+      lastHostedAt: this.now(),
+    })
+
+    const coordinator = new HubSyncCoordinator(
+      hub,
+      this.supervisor,
+      {
+        roomId,
+        psk,
+        captainPrivateKeyPkcs8: this.identity.privateKeyPkcs8,
+      },
+      this.now,
+    )
+    const node = new CaptainRoomNode({
+      hub,
+      registry: this.registry,
+      coordinator,
+    })
+
+    const offSummary = node.summary.subscribe(() => this.refreshRoomsObservable())
+    const offWake = node.onWake(wake => this.agentBridge.enqueueWake(roomId, wake))
+
+    const bundle: HostedRoomBundle = {
+      kind: 'captain',
+      roomId,
+      hub,
+      psk,
+      coordinator,
+      node,
+      offSummary,
+      offWake,
+    }
+    this.activeRooms.set(roomId, bundle)
+    this.refreshRoomsObservable()
+
+    // Re-deliver any unacknowledged wakes for captain-owned bound agents on reopen
+    for (const wake of hub.openWakesFor(this.identity.nodeId)) {
+      this.agentBridge.enqueueWake(roomId, wake)
+    }
+
+    return bundle
+  }
+
+  private mountMemberRoomInternal(params: {
+    roomId: RoomId
+    displayName: string
+    initialInvite?: ReturnType<typeof parseInviteUri>
+  }): JoinedRoomBundle {
+    const mode = params.initialInvite?.mode ?? this.registry.get(params.roomId)?.mode ?? 'direct'
+    const transport = this.transportFactory(mode)
+    const mirrorPath = join(roomDir(this.dataDir, params.roomId), 'mirror.v1.sqlite')
+    const mirror = MirrorStore.open(mirrorPath, params.roomId)
+
+    const node = new MemberRoomNode({
+      roomId: params.roomId,
+      identity: this.identity,
+      displayName: params.displayName,
+      mirror,
+      registry: this.registry,
+      transport,
+      initialInvite: params.initialInvite,
+    })
+
+    const offSummary = node.summary.subscribe(() => this.refreshRoomsObservable())
+    const offWake = node.onWake(wake => this.agentBridge.enqueueWake(params.roomId, wake))
+
+    const bundle: JoinedRoomBundle = {
+      kind: 'member',
+      roomId: params.roomId,
+      mirror,
+      node,
+      offSummary,
+      offWake,
+    }
+    this.activeRooms.set(params.roomId, bundle)
+    this.refreshRoomsObservable()
+    return bundle
+  }
+
+  private teardownActiveRoom(roomId: RoomId): void {
+    const cur = this.activeRooms.get(roomId)
+    if (!cur) return
+    this.activeRooms.delete(roomId)
+    cur.offWake()
+    cur.offSummary()
+    cur.node.close()
+    if (cur.kind === 'captain') {
+      cur.coordinator.close()
+      cur.hub.close()
+    } else {
+      cur.mirror.close()
+    }
+  }
+
+  private requireHostedRoom(roomId: RoomId): HostedRoomBundle {
+    const cur = this.activeRooms.get(roomId)
+    if (!cur || cur.kind !== 'captain') {
+      throw new Error(`Room ${roomId} is not actively hosted on this machine`)
+    }
+    return cur
+  }
+
+  private findLocalHumanActor(node: RoomNode): ActorView | undefined {
+    return node.view.current.actors.find(a => a.nodeId === this.identity.nodeId && a.kind === 'human')
+  }
+
+  private refreshRoomsObservable(): void {
+    if (this.disposed) return
+    this.rooms.set(this.computeRoomSummaries())
+  }
+
+  private computeRoomSummaries(): readonly LocalRoomSummary[] {
+    const summaries = new Map<RoomId, LocalRoomSummary>()
+    for (const entry of this.registry.list()) {
+      const active = this.activeRooms.get(entry.roomId)
+      if (active) {
+        summaries.set(entry.roomId, active.node.summary.current)
+      } else {
+        summaries.set(entry.roomId, {
+          roomId: entry.roomId,
+          roomName: entry.roomName,
+          role: entry.role,
+          mode: entry.mode,
+          connection: 'idle',
+          unreadCount: 0,
+          mentionCount: 0,
+          pendingPairings: [],
+        })
+      }
+    }
+    for (const [roomId, active] of this.activeRooms) {
+      if (!summaries.has(roomId)) {
+        summaries.set(roomId, active.node.summary.current)
+      }
+    }
+    return [...summaries.values()]
+  }
+}
+
+export type { Observable }
