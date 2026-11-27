@@ -44,6 +44,8 @@ export * from './hub/auth.js'
 export * from './hub/tasks.js'
 export * from './hub/wakes.js'
 export * from './hub/room-hub.js'
+export * from './storage/local-files.js'
+export * from './node/mirror-store.js'
 
 export const name = 'multiplayer-host'
 
