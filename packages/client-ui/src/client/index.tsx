@@ -81,6 +81,9 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
   const activeThread = state.activeThreadId
     ? activeRoom?.threads.find(th => th.threadId === state.activeThreadId)
     : undefined
+  const draftRootMessage = !activeThread && state.draftThreadRootMessageId
+    ? channelMessages.find(m => m.messageId === state.draftThreadRootMessageId)
+    : undefined
 
   const handleStartReplyThread = (rootMessageId: MessageId) => {
     const existing = activeRoom?.threads.find(th => th.rootMessageId === rootMessageId)
@@ -88,11 +91,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
       model.selectThread(existing.threadId)
       return
     }
-    void model.sendMessage({
-      channelId,
-      replyToMessageId: rootMessageId,
-      bodyMd: 'Started thread discussion',
-    })
+    model.startDraftThread(rootMessageId)
   }
 
   return (
@@ -153,6 +152,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
               onOpenInvite={() => model.openDialog({ kind: 'invite', roomId: activeSummary.roomId })}
               onOpenPairing={() => model.openDialog({ kind: 'pairing', roomId: activeSummary.roomId })}
               onLeaveOrStop={() => void model.leaveOrStopRoom(activeSummary.roomId)}
+              onResumeHosting={() => void model.resumeHostingRoom(activeSummary)}
               onToggleInspector={tab => model.setInspectorTab(tab)}
               t={t}
             />
@@ -194,14 +194,19 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                 t={t}
               />
 
-              {activeThread && (
+              {(activeThread || draftRootMessage) && (
                 <ThreadPane
                   thread={activeThread}
+                  draftRootMessage={draftRootMessage}
                   messages={channelMessages}
                   actors={activeRoom.actors}
                   online={online}
-                  onReply={bodyMd => model.sendMessage({ channelId, threadId: activeThread.threadId, bodyMd })}
-                  onToggleStatus={next => model.setThreadStatus(activeThread.threadId, next)}
+                  onReply={bodyMd =>
+                    activeThread
+                      ? model.sendMessage({ channelId, threadId: activeThread.threadId, bodyMd })
+                      : model.sendMessage({ channelId, replyToMessageId: draftRootMessage!.messageId, bodyMd })
+                  }
+                  onToggleStatus={activeThread ? next => model.setThreadStatus(activeThread.threadId, next) : undefined}
                   onClose={() => model.selectThread(null)}
                   t={t}
                 />

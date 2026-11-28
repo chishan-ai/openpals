@@ -1,7 +1,9 @@
-# `dsh-multiplayer` L2 设计（v3.6）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.7）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **v3.6 说明**：合入 M7 真机双实例验收修正：`createRoomSession` / `resumeRoomSession`（2.8）对齐 DSH `session-controller`，通过 `agentPresets.resolve(requested)` 解析缺省角色预设（如 Web/Desktop 默认 `'standard'`）并在 `setup` 中安装 `installModelSelection(agentCtx)` + `agentPresets.mount`，同时使用 `agentDefaultModel.currentSelection()` 动态属性访问器构造 `agentOptions`；`installToolGuard`（2.9）对齐 DSH LiveShare `fork-enforcement.ts:338` 放行零宿主副作用的 PTC 外层容器 `run_code`（`RUN_CODE_NAME`），同时监听 `session/event` 的 `approval/asked`，确保上游根 `ctx` 沙箱策略提前返回 `{ kind: 'ask' }` 时同样向房间广播 `waiting_local_approval`。
+> **v3.7 说明**：合入 M7 后代码与安全复审修正：（1）核实 DSH `NodePtcRuntime` 在 `workspace-write` 下拉起真实 Node.js 子进程，`installToolGuard` 从免审集合移除 `run_code`（要求本机主人审批，防止绕过 `writeScopes`）；（2）`resumeRoomSession` 恢复时优先读取会话自身已持久化的 `presetForSession` / `header.agentPreset`，缺省时才回退 `agentPresets.resolve(undefined)`；（3）`ensureRoomSession` 增加按 `(ctx, sessionId)` 的并发单飞合并锁；（4）同步 §2.4 `MainToWorker` / `WorkerToMain` 惰性监听与盲中继绑定帧定义。
+>
+> **v3.6 说明**：合入 M7 真机双实例验收修正：`createRoomSession` / `resumeRoomSession`（2.8）对齐 DSH `session-controller`，通过 `agentPresets.resolve(requested)` 解析缺省角色预设（如 Web/Desktop 默认 `'standard'`）并在 `setup` 中安装 `installModelSelection(agentCtx)` + `agentPresets.mount`，同时使用 `agentDefaultModel.currentSelection()` 动态属性访问器构造 `agentOptions`；`installToolGuard`（2.9）同时监听 `session/event` 的 `approval/asked` 并按 `callId` 去重，确保上游根 `ctx` 沙箱策略提前返回 `{ kind: 'ask' }` 时同样向房间广播 `waiting_local_approval`。
 >
 > **v3.5 说明**：承接 [L1 v6.5](L1-domain-and-protocol.md)。`RoomHub`（2.3）补齐 `ackResidentWakes` 签名并对 `upsertResidentAgent` 做运行期 Schema 与事件字节上限校验。
 >
@@ -225,18 +227,22 @@ type AuthDecision =
 ```ts
 /** 主线程 → worker */
 type MainToWorker =
-  | { t: 'rooms'; rooms: HostedRoomSecurity[] }                 // 托管房间集合变化时整体下发
+  | { t: 'listen' }                                              // 惰性监听：托管首个 direct/tunnel 房间时启动端口
+  | { t: 'rooms'; rooms: HostedRoomSecurity[] }                  // 托管房间集合变化时整体下发
   | { t: 'auth_result'; connKey: string; decision: AuthDecision }
   | { t: 'send'; connKeys: string[]; frame: SyncFrame | PushFrame | CommandResultFrame }
   | { t: 'kick'; connKey: string; reason: string }
   | { t: 'relay_tokens'; roomId: RoomId; joinTokenHash: string; doorTokenHash: string }
+  | { t: 'shutdown' }
 
 /** worker → 主线程（只发送已解密、已通过 Zod 校验的内容） */
 type WorkerToMain =
+  | { t: 'ready'; nodeIdSample: string; sasSample: string }      // lazyListen 模式下零入站端口就绪
+  | { t: 'listening'; host: string; port: number; nodeIdSample: string; sasSample: string }
+  | { t: 'relay_bound'; roomId: RoomId }                         // 中继模式 host_bound 握手确认
   | { t: 'auth'; connKey: string; roomId: RoomId; req: VerifiedAuthRequest; sas?: string }  // sas 仅 join，供队长核对
   | { t: 'frame'; connKey: string; roomId: RoomId; nodeId: NodeId; frame: SyncFrame | CommandFrame | ClientEphemeralFrame }
   | { t: 'closed'; connKey: string; roomId: RoomId; reason: string }
-  | { t: 'listening'; host: string; port: number }
 
 interface HostedRoomSecurity {
   roomId: RoomId

@@ -15,7 +15,7 @@ import type { Session, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-title'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { PreToolDecision, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { RUN_CODE_NAME, defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool } from '@deepseek-ai/dsh-tools'
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 
 export { defineTool }
@@ -67,7 +67,6 @@ export const ROOM_POLICY_TEXT = `You are a member of a multiplayer room shared b
 - Your normal replies stay in your own session. Only room_send_message and room_task_* change what others see.`
 
 const READ_ONLY_GLOBAL_TOOLS = new Set([
-  RUN_CODE_NAME,
   'read',
   'grep',
   'glob',
@@ -249,6 +248,10 @@ export function installToolGuard(
   const emitWaitingApprovalOnce = (callId: string | undefined, toolName?: string) => {
     if (callId !== undefined) {
       if (emittedAskCallIds.has(callId)) return
+      if (emittedAskCallIds.size >= 1024) {
+        const oldest = emittedAskCallIds.values().next().value
+        if (oldest !== undefined) emittedAskCallIds.delete(oldest)
+      }
       emittedAskCallIds.add(callId)
     }
     opts.onActivity('waiting_local_approval', toolName)
@@ -297,7 +300,10 @@ export function installToolGuard(
     }
   })
 
-  const offResult = agentCtx.on('tools/result', () => {
+  const offResult = agentCtx.on('tools/result', (exec) => {
+    if (exec?.callId !== undefined) {
+      emittedAskCallIds.delete(String(exec.callId))
+    }
     if (inFlight === 0 && agent.status === 'running') {
       opts.onActivity('thinking')
     }
@@ -515,24 +521,40 @@ export async function resumeRoomSession(
   const existing = ctx.agents.get(sessionId)
   if (existing !== undefined) return { agent: existing }
   const agentOptions = defaultAgentOptions(ctx)
-  const presets = ctx.get('agentPresets')
-  const resolvedPreset = await resolveRoomAgentPreset(ctx, agentPreset)
+  const presets = ctx.get('agentPresets') as
+    | {
+        resolve?: (id?: string) => Promise<{ id: string }>
+        mount: (agentCtx: Context, id: string) => Promise<unknown>
+        presetForSession?: (session: Session) => string | null | undefined
+      }
+    | undefined
   const handle = await ctx.agents.resume({
     resumeSessionId: sessionId,
     ...(agentOptions === undefined ? {} : { agentOptions }),
-    setup: async (agentCtx) => {
+    setup: async (agentCtx, agent) => {
       installModelSelection(agentCtx)
-      if (presets !== undefined && resolvedPreset !== undefined) {
-        await presets.mount(agentCtx, resolvedPreset)
+      if (presets !== undefined) {
+        const recordedPreset = agentPreset
+          ?? (typeof presets.presetForSession === 'function' ? (presets.presetForSession(agent.session) ?? undefined) : undefined)
+          ?? agent.session.header.agentPreset
+        const resolvedPreset = await resolveRoomAgentPreset(ctx, recordedPreset)
+        if (resolvedPreset !== undefined) {
+          await presets.mount(agentCtx, resolvedPreset)
+        }
       }
     },
   })
   return { agent: handle.agent, handle }
 }
 
+const inFlightEnsureByCtx = new WeakMap<
+  Context,
+  Map<string, Promise<{ agent: Agent; handle?: AgentHandle; created: boolean }>>
+>()
+
 /**
  * Resolve a live or persisted room Session by its reserved `sessionId`, or lazily create it
- * on first wakeup / explicit open (L2 v3.1 §2.7 & §2.8).
+ * on first wakeup / explicit open, coalescing concurrent calls per `(ctx, sessionId)` (L2 §2.7 & §2.8).
  */
 export async function ensureRoomSession(
   ctx: Context,
@@ -545,16 +567,39 @@ export async function ensureRoomSession(
     deferWorkspaceAttach?: boolean
   },
 ): Promise<{ agent: Agent; handle?: AgentHandle; created: boolean }> {
-  try {
-    const resumed = await resumeRoomSession(ctx, opts.sessionId, opts.agentPreset)
-    const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
-    await attachWorkspaceDeferredOrNow(ctx, workspace, resumed.agent.session, opts.sessionId, opts.deferWorkspaceAttach)
-    return { ...resumed, created: false }
-  } catch (err) {
-    if (!(err instanceof Error) || err.name !== 'SessionPersistenceNotFoundError') throw err
-    const handle = await createRoomSession(ctx, opts)
-    return { agent: handle.agent, handle, created: true }
+  let map = inFlightEnsureByCtx.get(ctx)
+  if (!map) {
+    map = new Map()
+    inFlightEnsureByCtx.set(ctx, map)
   }
+  const key = String(opts.sessionId)
+  let pending = map.get(key)
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const resumed = await resumeRoomSession(ctx, opts.sessionId, opts.agentPreset)
+        const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
+        await attachWorkspaceDeferredOrNow(ctx, workspace, resumed.agent.session, opts.sessionId, opts.deferWorkspaceAttach)
+        return { ...resumed, created: false }
+      } catch (err) {
+        if (!(err instanceof Error) || err.name !== 'SessionPersistenceNotFoundError') throw err
+        const handle = await createRoomSession(ctx, opts)
+        return { agent: handle.agent, handle, created: true }
+      }
+    })().finally(() => {
+      if (map?.get(key) === pending) {
+        map.delete(key)
+      }
+    })
+    map.set(key, pending)
+  }
+
+  const result = await pending
+  if (!opts.deferWorkspaceAttach) {
+    const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
+    await attachWorkspaceDeferredOrNow(ctx, workspace, result.agent.session, opts.sessionId, false)
+  }
+  return result
 }
 
 /** Escape `<room-message>` delimiters inside untrusted message body (L1 §7.4). */

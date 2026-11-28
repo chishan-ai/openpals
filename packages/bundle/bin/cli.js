@@ -23,21 +23,25 @@ Notes:
 const bundleDir = resolve(import.meta.dirname, '..')
 const dshBin = process.env['DSH_BIN'] ?? 'dsh'
 
-function ensureProfileAndPlugin(profile) {
+function ensureProfileAndPlugin(profile, env) {
   const probe = spawnSync(dshBin, ['--profile', profile, '--dump-config'], {
     encoding: 'utf8',
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  if (probe.error) {
+    throw new Error(`Could not execute "${dshBin}" (${probe.error.message}). Install @deepseek-ai/dsh or set DSH_BIN.`)
+  }
 
   let configText = `${probe.stdout ?? ''}\n${probe.stderr ?? ''}`
   if (probe.status !== 0) {
     const initRes = spawnSync(
       dshBin,
       ['--profile', profile, '--from-default-profile', 'web', '--dump-config'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    if (initRes.status !== 0) {
-      throw new Error(`Failed initializing DSH profile "${profile}": ${initRes.stderr || initRes.stdout}`)
+    if (initRes.error || initRes.status !== 0) {
+      throw new Error(`Failed initializing DSH profile "${profile}": ${initRes.error?.message ?? (initRes.stderr || initRes.stdout)}`)
     }
     configText = `${initRes.stdout ?? ''}\n${initRes.stderr ?? ''}`
   }
@@ -46,10 +50,10 @@ function ensureProfileAndPlugin(profile) {
     const addRes = spawnSync(
       dshBin,
       ['plugin', '--profile', profile, 'add', bundleDir],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    if (addRes.status !== 0) {
-      throw new Error(`Failed mounting dsh-multiplayer on profile "${profile}": ${addRes.stderr || addRes.stdout}`)
+    if (addRes.error || addRes.status !== 0) {
+      throw new Error(`Failed mounting dsh-multiplayer on profile "${profile}": ${addRes.error?.message ?? (addRes.stderr || addRes.stdout)}`)
     }
   }
 }
@@ -67,7 +71,11 @@ async function main() {
   }
 
   const spec = buildChildLaunchSpec(cmd, inviteUri)
-  ensureProfileAndPlugin(cmd.profile)
+  // Pass a clean copy of `spec.env` without `DSH_ROOM_HOST`/`DSH_ROOM_JOIN` during `--dump-config` / `plugin add`
+  const setupEnv = { ...spec.env }
+  delete setupEnv['DSH_ROOM_HOST']
+  delete setupEnv['DSH_ROOM_JOIN']
+  ensureProfileAndPlugin(cmd.profile, setupEnv)
   process.stdout.write(`${spec.safeBanner}\n`)
 
   const child = spawn(dshBin, spec.dshArgs, {

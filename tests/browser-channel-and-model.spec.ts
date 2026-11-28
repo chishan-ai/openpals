@@ -101,9 +101,12 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     }
   })
 
-  async function spawnHostWithHttpUpgrade(displayName: string) {
-    const rootDir = mkdtempSync(join(tmpdir(), `dsh-mp-m6a-${displayName.toLowerCase()}-`))
-    tempDirs.push(rootDir)
+  async function spawnHostWithHttpUpgrade(
+    displayName: string,
+    extra?: { rootDir?: string; joinInvite?: string },
+  ) {
+    const rootDir = extra?.rootDir ?? mkdtempSync(join(tmpdir(), `dsh-mp-m6a-${displayName.toLowerCase()}-`))
+    if (!extra?.rootDir) tempDirs.push(rootDir)
     const repoDir = join(rootDir, 'repo')
     mkdirSync(repoDir, { recursive: true })
 
@@ -150,6 +153,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
       listenHost: '127.0.0.1',
       listenPort: 0,
       tunnel: 'none',
+      ...(extra?.joinInvite ? { joinInvite: extra.joinInvite } : {}),
     })
 
     const httpServer = createServer()
@@ -174,6 +178,8 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
 
     return {
       ctx,
+      rootDir,
+      httpServer,
       mp: ctx.multiplayer,
       repoDir,
       upgradeRoutes,
@@ -404,5 +410,92 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     await bobModel.leaveOrStopRoom(hosted.roomId)
     await waitFor(() => bobModel.current.rooms.length === 0)
     expect(bobModel.current.activeRoomId).toBeNull()
+  })
+
+  it('skips duplicate joinInvite on restart, clears stale agentActivities on disconnect, and browses/resumes stopped Captain rooms', async () => {
+    const aliceHost = await spawnHostWithHttpUpgrade('Alice')
+    const hosted = await aliceHost.mp.hostRoom({ name: 'Stoppable-Room', mode: 'direct' })
+    const singleUseInvite = await aliceHost.mp.createInvite(hosted.roomId, { maxUses: 1 })
+    const a1 = await aliceHost.mp.bindAgent({
+      roomId: hosted.roomId,
+      handle: 'a1-fe' as Handle,
+      displayName: 'Agent FE',
+      roleSummary: 'UI',
+      workspacePath: aliceHost.repoDir,
+    })
+
+    const aliceModel = new ClientRoomModel(
+      path => wrapNodeWebSocketAsClient(`${aliceHost.wsBaseUrl}${path}`),
+      { autoConnect: true },
+    )
+    models.push(aliceModel)
+    await waitFor(() => aliceModel.current.wsConnected)
+    aliceModel.selectRoom(hosted.roomId)
+    await waitFor(() => aliceModel.current.activeRoom?.room?.roomId === hosted.roomId)
+    await aliceModel.sendMessage({
+      channelId: DEFAULT_GENERAL_CHANNEL_ID,
+      bodyMd: 'Preserved message across stop/resume',
+    })
+
+    // Emit a non-idle activity on `@a1-fe`
+    aliceHost.mp.manager.getRoomNode(hosted.roomId)!.sendActivity({
+      type: 'agent.activity',
+      actorId: a1.actorId,
+      phase: 'thinking',
+    })
+
+    // 1. Bob boots with `joinInvite: singleUseInvite` (`maxUses: 1`), pairs, and sees `@a1-fe` thinking
+    const bobRoot = mkdtempSync(join(tmpdir(), 'dsh-mp-m7-rev-bob-'))
+    tempDirs.push(bobRoot)
+    const bobHost1 = await spawnHostWithHttpUpgrade('Bob', { rootDir: bobRoot, joinInvite: singleUseInvite })
+    const pairing = await waitFor(() => aliceModel.current.rooms[0]?.pendingPairings[0])
+    await aliceModel.decidePairing(hosted.roomId, pairing.nodeId, true)
+    await waitFor(() => bobHost1.mp.rooms.current[0]?.connection === 'connected')
+
+    const bobModel1 = new ClientRoomModel(
+      path => wrapNodeWebSocketAsClient(`${bobHost1.wsBaseUrl}${path}`),
+      { autoConnect: true },
+    )
+    models.push(bobModel1)
+    await waitFor(() => (bobModel1.current.activeRoom?.agentActivities.length ?? 0) === 1)
+
+    // 2. Restart Bob WITH `joinInvite: singleUseInvite` STILL SET -> must resume cleanly without hitting `INVALID_TICKET`!
+    bobModel1.dispose()
+    models.pop()
+    await bobHost1.ctx.fiber.dispose()
+    contexts.splice(contexts.indexOf(bobHost1.ctx), 1)
+    await new Promise<void>(r => bobHost1.httpServer.close(() => r()))
+    servers.splice(servers.indexOf(bobHost1.httpServer), 1)
+
+    const bobHost2 = await spawnHostWithHttpUpgrade('Bob', { rootDir: bobRoot, joinInvite: singleUseInvite })
+    await waitFor(() => bobHost2.mp.rooms.current[0]?.connection === 'connected')
+    const bobModel2 = new ClientRoomModel(
+      path => wrapNodeWebSocketAsClient(`${bobHost2.wsBaseUrl}${path}`),
+      { autoConnect: true },
+    )
+    models.push(bobModel2)
+    await waitFor(() => (bobModel2.current.activeRoom?.agentActivities.length ?? 0) === 1)
+
+    // 3. Alice stops hosting (`leaveOrStopRoom`):
+    //    - Bob transitions out of `connected` AND clears stale `agentActivities` to `[]`!
+    //    - Alice can switch away & back to the `'idle'` room and STILL read `'Preserved message across stop/resume'`!
+    await aliceModel.leaveOrStopRoom(hosted.roomId)
+    await waitFor(() => aliceModel.current.rooms[0]?.connection === 'idle')
+    await waitFor(() =>
+      bobModel2.current.rooms[0]?.connection === 'host_offline'
+      && (bobModel2.current.activeRoom?.agentActivities.length ?? -1) === 0,
+    )
+
+    aliceModel.selectRoom(null)
+    aliceModel.selectRoom(hosted.roomId)
+    await waitFor(() =>
+      aliceModel.current.activeRoom?.messagesByChannel[DEFAULT_GENERAL_CHANNEL_ID]?.some(
+        m => m.bodyMd === 'Preserved message across stop/resume',
+      ) ?? false,
+    )
+
+    // 4. Alice clicks "恢复托管" (`resumeHostingRoom`) -> room returns to `'hosting'`!
+    await aliceModel.resumeHostingRoom(aliceModel.current.rooms[0]!)
+    await waitFor(() => aliceModel.current.rooms[0]?.connection === 'hosting')
   })
 })

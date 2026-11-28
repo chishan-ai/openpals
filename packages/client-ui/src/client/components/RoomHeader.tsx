@@ -26,6 +26,7 @@ export function RoomHeader(props: {
   readonly onOpenInvite: () => void
   readonly onOpenPairing: () => void
   readonly onLeaveOrStop: () => void
+  readonly onResumeHosting?: () => void
   readonly onToggleInspector: (tab: 'tasks' | 'members') => void
   readonly t: (k: MultiplayerLocaleKey) => string
 }) {
@@ -80,9 +81,15 @@ export function RoomHeader(props: {
               {t('inviteBtn')}
             </Button>
           )}
-          <Button size="sm" variant="ghost" data-testid="header-leave-btn" onClick={props.onLeaveOrStop}>
-            {summary.role === 'captain' ? t('stopHostingBtn') : t('leaveRoomBtn')}
-          </Button>
+          {summary.role === 'captain' && summary.connection === 'idle' ? (
+            <Button size="sm" variant="primary" data-testid="header-resume-btn" onClick={props.onResumeHosting}>
+              {t('resumeHostingBtn')}
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" data-testid="header-leave-btn" onClick={props.onLeaveOrStop}>
+              {summary.role === 'captain' ? t('stopHostingBtn') : t('leaveRoomBtn')}
+            </Button>
+          )}
         </div>
       </div>
 
