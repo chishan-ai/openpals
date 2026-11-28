@@ -200,6 +200,11 @@ export class BrowserChannel {
                 this.send(ws, { kind: 'room.push', roomId: targetRoomId, payload: subFrame })
               }
             })
+          } else {
+            const offlineSnap = this.manager.readStoppedRoomSnapshot(frame.roomId)
+            if (offlineSnap) {
+              this.pushBaselineParts(ws, frame.roomId, offlineSnap.atSeq, offlineSnap.parts, [], [])
+            }
           }
         }
         return
@@ -397,6 +402,17 @@ export class BrowserChannel {
       docs: [...view.memoryDocs],
     })
 
+    this.pushBaselineParts(ws, roomId, atSeq, parts, view.onlineNodeIds, view.agentActivities)
+  }
+
+  private pushBaselineParts(
+    ws: WebSocket,
+    roomId: RoomId,
+    atSeq: number,
+    parts: readonly BaselinePart[],
+    onlineNodeIds: readonly string[],
+    agentActivities: RoomNode['view']['current']['agentActivities'],
+  ): void {
     parts.forEach((part, index) => {
       this.send(ws, {
         kind: 'room.sync',
@@ -435,11 +451,11 @@ export class BrowserChannel {
         kind: 'ephemeral',
         state: {
           type: 'presence',
-          onlineNodeIds: [...view.onlineNodeIds],
+          onlineNodeIds: [...onlineNodeIds] as never,
         },
       },
     })
-    for (const act of view.agentActivities) {
+    for (const act of agentActivities) {
       this.send(ws, {
         kind: 'room.push',
         roomId,

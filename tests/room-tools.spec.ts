@@ -29,11 +29,14 @@ import {
   LocalFileError,
   RoomHub,
   RoomRegistryStore,
+  brandSessionId,
   createRoomSession,
   defineTool,
+  ensureRoomSession,
   installRoomTools,
   installToolGuard,
   loadOrCreateIdentity,
+  resumeRoomSession,
   type ClaimedTurnContext,
 } from '../packages/host/src/index.js'
 
@@ -330,15 +333,17 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
     expect(JSON.stringify(offlineRendered)).toContain('room is offline; results may be stale')
   })
 
-  it('resolves default agentPresets on createRoomSession, allows PTC run_code container, and deduplicates upstream approval/asked', async () => {
+  it('resolves & preserves agentPresets across resume, gates run_code with ask, deduplicates approval/asked, and coalesces concurrent ensureRoomSession', async () => {
     const root = makeTemp('dsh-mp-m7-compat-')
     const repo = join(root, 'repo')
+    const sessionsRoot = join(root, 'sessions')
     mkdirSync(repo, { recursive: true })
 
     const ctx = new Context()
     cleanups.push(() => ctx.fiber.dispose())
 
     const mountedPresets: string[] = []
+    let sessionPresetOverride: string | undefined
     ctx.provide('agentPresets')
     ;(ctx as unknown as { agentPresets: unknown }).agentPresets = {
       async resolve(id?: string) {
@@ -346,6 +351,9 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
       },
       async mount(_agentCtx: Context, id: string) {
         mountedPresets.push(id)
+      },
+      presetForSession() {
+        return sessionPresetOverride ?? null
       },
     }
 
@@ -355,13 +363,18 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
       currentSelection: () => ({ provider: 'mock', model: currentModel }),
     }
 
+    const attachedIds = new Set<string>()
     ctx.provide('workspaceRegistry')
     ;(ctx as unknown as { workspaceRegistry: unknown }).workspaceRegistry = {
       async create(wsPath: string) {
         return {
           path: wsPath,
-          async attachSession() {},
-          async detachSession() {},
+          async attachSession(id: unknown) {
+            attachedIds.add(String(id))
+          },
+          async detachSession(id: unknown) {
+            attachedIds.delete(String(id))
+          },
         }
       },
       list: () => [],
@@ -370,7 +383,7 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
     await ctx.plugin(LlmRuntime)
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(JsonlPersistence, { root: join(root, 'sessions'), compression: 'none' })
+    await ctx.plugin(JsonlPersistence, { root: sessionsRoot, compression: 'none' })
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
     await ctx.plugin(NativeToolExecutor)
@@ -387,19 +400,40 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
       return next()
     })
 
+    // 1. Concurrent `ensureRoomSession` calls (deferred UI open + immediate wakeup) coalesce into a single creation!
+    const sharedSessionId = brandSessionId('room-coalesce-1')
+    const [ensuredDeferred, ensuredImmediate] = await Promise.all([
+      ensureRoomSession(ctx, {
+        sessionId: sharedSessionId,
+        workspacePath: repo,
+        handle: 'preset-agent',
+        deferWorkspaceAttach: true,
+      }),
+      ensureRoomSession(ctx, {
+        sessionId: sharedSessionId,
+        workspacePath: repo,
+        handle: 'preset-agent',
+        deferWorkspaceAttach: false,
+      }),
+    ])
+    expect(ensuredDeferred.agent).toBe(ensuredImmediate.agent)
+    expect(ensuredDeferred.created).toBe(true)
+    expect(attachedIds.has('room-coalesce-1')).toBe(true)
+
     const handle = await createRoomSession(ctx, {
+      sessionId: brandSessionId('room-preset-resume-1'),
       workspacePath: repo,
-      handle: 'preset-agent',
+      handle: 'preset-agent-2',
     })
-    // 1. Default preset `'standard'` resolved and mounted even when `agentPreset` omitted!
-    expect(mountedPresets).toEqual(['standard'])
+    // Default preset `'standard'` resolved and mounted even when `agentPreset` omitted!
+    expect(mountedPresets).toEqual(['standard', 'standard'])
     expect(handle.agent.session.header.agentPreset).toBe('standard')
     currentModel = 'model-b'
 
     const activities: string[] = []
     installToolGuard(handle.agent, {
       workspacePath: repo,
-      getWriteScopes: () => [],
+      getWriteScopes: () => ['api/'],
       onActivity: (phase, detail) => activities.push(detail ? `${phase}:${detail}` : phase),
     })
 
@@ -415,15 +449,16 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
 
     ctx.on('approval/request', async () => 'allowed-once')
 
-    // 2. Reserved PTC `run_code` passes through `installToolGuard`'s `tools/pre-execute` hook with `{ kind: 'allow' }`!
+    // 2. `run_code` MUST require local owner approval (`{ kind: 'ask' }`) so `NodePtcRuntime` cannot bypass `writeScopes`!
     const ptcDecision = await ctx.waterfall(
       handle.agent.ctx,
       'tools/pre-execute',
       { callId: 'c_ptc_1', name: 'run_code', arguments: { code: 'return 1' }, agent: handle.agent } as never,
       () => Promise.resolve({ kind: 'allow' as const }),
     )
-    expect(ptcDecision).toEqual({ kind: 'allow' })
-    expect(activities.filter(a => a.startsWith('waiting_local_approval'))).toEqual([])
+    expect(ptcDecision.kind).toBe('ask')
+    expect(activities.filter(a => a.startsWith('waiting_local_approval'))).toEqual(['waiting_local_approval:run_code'])
+    activities.length = 0
 
     // Open a turn on `handle.agent.session` so `ApprovalService.request` accepts turn-enclosed audit events
     handle.agent.session.append('turn/start', { turn: 1 })
@@ -455,5 +490,48 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
     } finally {
       handle.agent.session.append('turn/end', { turn: 1 })
     }
+    await ctx.sessions.flush(handle.agent.session)
+
+    // 4. Reboot a fresh Context and verify `resumeRoomSession` honors `presetForSession` (`'custom-coder'`) over default `'standard'`!
+    await ctx.fiber.dispose()
+    cleanups.pop()
+
+    const ctx2 = new Context()
+    cleanups.push(() => ctx2.fiber.dispose())
+    const resumedMounts: string[] = []
+    sessionPresetOverride = 'custom-coder'
+    ctx2.provide('agentPresets')
+    ;(ctx2 as unknown as { agentPresets: unknown }).agentPresets = {
+      async resolve(id?: string) {
+        return { id: id ?? 'standard' }
+      },
+      async mount(_agentCtx: Context, id: string) {
+        resumedMounts.push(id)
+      },
+      presetForSession() {
+        return sessionPresetOverride ?? null
+      },
+    }
+    ctx2.provide('workspaceRegistry')
+    ;(ctx2 as unknown as { workspaceRegistry: unknown }).workspaceRegistry = {
+      async create(wsPath: string) {
+        return { path: wsPath, async attachSession() {}, async detachSession() {} }
+      },
+      list: () => [],
+    }
+    await ctx2.plugin(LlmRuntime)
+    await ctx2.plugin(SessionStore)
+    await ctx2.plugin(SessionProjectionRegistry)
+    await ctx2.plugin(JsonlPersistence, { root: sessionsRoot, compression: 'none' })
+    await ctx2.plugin(SystemPrompt)
+    await ctx2.plugin(ToolRuntime)
+    await ctx2.plugin(NativeToolExecutor)
+    await ctx2.plugin(ApprovalService, { policy: 'ask' })
+    await ctx2.plugin(SandboxPolicyService)
+    await ctx2.plugin(AgentRegistry)
+    await ctx2.plugin(AgentLoop, { agents: [] })
+
+    await resumeRoomSession(ctx2, brandSessionId('room-preset-resume-1'), undefined)
+    expect(resumedMounts).toEqual(['custom-coder'])
   })
 })

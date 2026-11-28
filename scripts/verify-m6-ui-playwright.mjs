@@ -127,11 +127,14 @@ async function main() {
     await page.getByTestId('multiplayer-sidebar-icon').waitFor({ state: 'visible', timeout: 20_000 })
     await clickRoomsNav(page)
 
-    // 1. Empty state -> Host Room 1
+    // 1. Empty state -> wait briefly for DSH's async first-run "开始使用" modal, dismiss it, then Host Room 1
     await page.getByTestId('room-empty-state').waitFor({ state: 'visible', timeout: 10_000 })
+    await page.waitForTimeout(400)
     await dismissNoticeIfPresent(page)
     await page.getByTestId('empty-host-btn').click()
+    await dismissNoticeIfPresent(page)
     await page.getByTestId('host-room-name-input').fill('核心研发室')
+    await dismissNoticeIfPresent(page)
     await page.getByTestId('host-dialog-confirm').click()
 
     // 2. Invite dialog appears with `dshm://` URI -> close dialog
@@ -167,6 +170,9 @@ async function main() {
     await replyBtn.click()
 
     await page.getByTestId('thread-pane').waitFor({ state: 'visible' })
+    await page.getByTestId('thread-composer-input').fill('收到，已跟进该架构议题')
+    await page.getByTestId('thread-send-btn').click()
+    await page.getByTestId('thread-resolve-btn').waitFor({ state: 'visible' })
     await page.getByTestId('thread-resolve-btn').click()
     await page.getByTestId('thread-close-btn').click()
 

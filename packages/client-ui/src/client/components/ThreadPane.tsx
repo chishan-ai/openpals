@@ -4,12 +4,13 @@ import type { ActorView, MessageView, ThreadStatus, ThreadView } from '@dsh-mult
 import type { MultiplayerLocaleKey } from '../i18n.js'
 
 export function ThreadPane(props: {
-  readonly thread: ThreadView
+  readonly thread?: ThreadView
+  readonly draftRootMessage?: MessageView
   readonly messages: readonly MessageView[]
   readonly actors: readonly ActorView[]
   readonly online: boolean
   readonly onReply: (bodyMd: string) => Promise<void>
-  readonly onToggleStatus: (next: ThreadStatus) => Promise<void>
+  readonly onToggleStatus?: (next: ThreadStatus) => Promise<void>
   readonly onClose: () => void
   readonly t: (k: MultiplayerLocaleKey) => string
 }) {
@@ -17,9 +18,13 @@ export function ThreadPane(props: {
   const [sending, setSending] = useState(false)
 
   const actorMap = new Map(props.actors.map(a => [a.actorId, a]))
-  const threadMsgs = props.messages.filter(
-    m => m.messageId === props.thread.rootMessageId || m.threadId === props.thread.threadId,
-  )
+  const threadMsgs = props.thread
+    ? props.messages.filter(
+        m => m.messageId === props.thread!.rootMessageId || m.threadId === props.thread!.threadId,
+      )
+    : props.draftRootMessage
+      ? [props.draftRootMessage]
+      : []
 
   const submit = async () => {
     const text = draft.trim()
@@ -58,17 +63,19 @@ export function ThreadPane(props: {
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
           <strong style={{ fontSize: '13px' }}>{props.t('threadTitle')}</strong>
-          <Tag tone={props.thread.status === 'resolved' ? 'success' : 'info'}>
-            {props.thread.status === 'resolved' ? props.t('threadStatusResolved') : props.t('threadStatusOpen')}
-          </Tag>
+          {props.thread && (
+            <Tag tone={props.thread.status === 'resolved' ? 'success' : 'info'}>
+              {props.thread.status === 'resolved' ? props.t('threadStatusResolved') : props.t('threadStatusOpen')}
+            </Tag>
+          )}
         </div>
         <div style={{ display: 'flex', gap: '4px' }}>
-          {props.online && (
+          {props.online && props.thread && props.onToggleStatus && (
             <Button
               size="sm"
               variant="outline"
               data-testid="thread-resolve-btn"
-              onClick={() => void props.onToggleStatus(props.thread.status === 'resolved' ? 'open' : 'resolved')}
+              onClick={() => void props.onToggleStatus!(props.thread!.status === 'resolved' ? 'open' : 'resolved')}
             >
               {props.thread.status === 'resolved' ? props.t('reopenThreadBtn') : props.t('resolveThreadBtn')}
             </Button>

@@ -31,6 +31,7 @@ export const zh = {
   pairingBtn: '配对请求',
   leaveRoomBtn: '离开房间',
   stopHostingBtn: '停止托管',
+  resumeHostingBtn: '恢复托管',
   inspectorToggleTasks: '任务看板',
   inspectorToggleMembers: '成员管理',
 
@@ -178,6 +179,7 @@ export const en: Record<keyof typeof zh, string> = {
   pairingBtn: 'Pairings',
   leaveRoomBtn: 'Leave room',
   stopHostingBtn: 'Stop hosting',
+  resumeHostingBtn: 'Resume hosting',
   inspectorToggleTasks: 'Task board',
   inspectorToggleMembers: 'Members',
 

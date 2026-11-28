@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -10,6 +10,7 @@ import {
   resolveInviteWebSocketUrl,
   type ActorId,
   type ActorView,
+  type BaselinePart,
   type CommandAction,
   type CommandResultFrame,
   type Handle,
@@ -188,6 +189,21 @@ export class RoomManager {
     return this.activeRooms.get(roomId)?.node
   }
 
+  /** Read preserved local snapshot of a stopped (`idle`) Captain room so UI can browse history read-only. */
+  readStoppedRoomSnapshot(roomId: RoomId): { atSeq: number; parts: BaselinePart[] } | undefined {
+    if (this.activeRooms.has(roomId)) return undefined
+    const reg = this.registry.get(roomId)
+    if (!reg || reg.role !== 'captain') return undefined
+    const dir = roomDir(this.dataDir, roomId)
+    if (!existsSync(join(dir, 'room.v1.sqlite'))) return undefined
+    const hub = RoomHub.open(dir, { now: this.now })
+    try {
+      return hub.baseline()
+    } finally {
+      hub.close()
+    }
+  }
+
   /** Boot startup flow: restore `autoConnect` rooms, then apply `hostRoom` / `joinInvite` startup args. */
   async start(): Promise<void> {
     const entries = this.registry.list().filter(e => e.autoConnect)
@@ -225,10 +241,16 @@ export class RoomManager {
     }
 
     if (this.opts.joinInvite?.trim()) {
-      await this.joinRoom({
-        inviteUri: this.opts.joinInvite.trim(),
-        displayName: this.defaultName,
-      })
+      const rawInvite = this.opts.joinInvite.trim()
+      const parsedTarget = parseInviteUri(rawInvite)
+      const prevReg = this.registry.get(parsedTarget.roomId)
+      const alreadyResumed = Boolean(prevReg?.captainPubKeyB64 && this.activeRooms.has(parsedTarget.roomId))
+      if (!alreadyResumed) {
+        await this.joinRoom({
+          inviteUri: rawInvite,
+          displayName: this.defaultName,
+        })
+      }
     }
   }
 
@@ -242,7 +264,12 @@ export class RoomManager {
 
     // L2 §2.2: if a hosted room with the same name already exists on this machine, reopen it!
     const existingEntry = this.registry.list().find(e => e.role === 'captain' && e.roomName === cleanName)
-    const relayUrl = req.mode === 'relay' ? (req.relayUrl?.trim() || this.defaultRelayUrl) : undefined
+    const fallbackRelayUrl = existingEntry?.mode === 'relay' && existingEntry.authority
+      ? resolveInviteWebSocketUrl({ authority: existingEntry.authority, tls: existingEntry.tls })
+      : undefined
+    const relayUrl = req.mode === 'relay'
+      ? (req.relayUrl?.trim() || this.defaultRelayUrl || fallbackRelayUrl)
+      : undefined
     if (req.mode === 'relay' && !relayUrl) {
       throw new Error('Hosting a relay room requires a relayUrl')
     }

@@ -72,6 +72,7 @@ export interface ClientRoomUiSnapshot {
   readonly activeRoomId: RoomId | null
   readonly activeChannelId: ChannelId
   readonly activeThreadId: ThreadId | null
+  readonly draftThreadRootMessageId: MessageId | null
   readonly inspectorTab: InspectorTab
   readonly activeRoom: ActiveRoomViewState | null
   readonly dialog: DialogState
@@ -128,6 +129,7 @@ export class ClientRoomModel {
     activeRoomId: null,
     activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
     activeThreadId: null,
+    draftThreadRootMessageId: null,
     inspectorTab: null,
     activeRoom: null,
     dialog: null,
@@ -217,6 +219,7 @@ export class ClientRoomModel {
       activeRoomId: roomId,
       activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
       activeThreadId: null,
+      draftThreadRootMessageId: null,
       activeRoom: roomId ? emptyActiveRoom(roomId) : null,
       lastError: null,
     })
@@ -227,12 +230,20 @@ export class ClientRoomModel {
     this.update({
       activeChannelId: channelId,
       activeThreadId: null,
+      draftThreadRootMessageId: null,
     })
     this.autoMarkActiveRoomRead()
   }
 
+  startDraftThread(rootMessageId: MessageId): void {
+    this.update({
+      activeThreadId: null,
+      draftThreadRootMessageId: rootMessageId,
+    })
+  }
+
   selectThread(threadId: ThreadId | null): void {
-    this.update({ activeThreadId: threadId })
+    this.update({ activeThreadId: threadId, draftThreadRootMessageId: null })
     if (threadId !== null) {
       const chId = this.snapshot.activeChannelId
       const summary = this.snapshot.rooms.find(r => r.roomId === this.snapshot.activeRoomId)
@@ -296,6 +307,20 @@ export class ClientRoomModel {
     this.selectRoom(res.roomId)
     this.openDialog({ kind: 'invite', roomId: res.roomId, latestInvite: res.invite })
     return res
+  }
+
+  async resumeHostingRoom(summary: LocalRoomSummary): Promise<void> {
+    const res = await this.callRegistry<{ roomId: RoomId; invite: string }>({
+      kind: 'registry.host_open',
+      name: summary.roomName,
+      mode: summary.mode,
+    })
+    this.stagingParts = []
+    this.update({
+      activeRoomId: res.roomId,
+      lastError: null,
+    })
+    this.sendRaw({ kind: 'room.set_active', roomId: res.roomId })
   }
 
   async joinRoom(input: { inviteUri: string; displayName?: string }): Promise<{ roomId: RoomId }> {
@@ -589,7 +614,27 @@ export class ClientRoomModel {
           && frame.room.connection === 'connected'
             ? null
             : this.snapshot.dialog
-        this.update({ rooms: nextRooms, totalMentions, dialog: nextDialog })
+        // Clear stale online presence / agent activities if the active room went offline or stopped!
+        const isActiveOffline =
+          frame.room.roomId === this.snapshot.activeRoomId
+          && frame.room.connection !== 'hosting'
+          && frame.room.connection !== 'connected'
+          && this.snapshot.activeRoom !== null
+          && (this.snapshot.activeRoom.onlineNodeIds.length > 0 || this.snapshot.activeRoom.agentActivities.length > 0)
+        this.update({
+          rooms: nextRooms,
+          totalMentions,
+          dialog: nextDialog,
+          ...(isActiveOffline && this.snapshot.activeRoom
+            ? {
+                activeRoom: {
+                  ...this.snapshot.activeRoom,
+                  onlineNodeIds: [],
+                  agentActivities: [],
+                },
+              }
+            : {}),
+        })
         if (this.snapshot.activeRoomId === null && nextRooms.length === 1) {
           this.selectRoom(frame.room.roomId)
         }
@@ -689,8 +734,8 @@ export class ClientRoomModel {
           tasks,
           taskDeps,
           memoryDocs,
-          onlineNodeIds: this.snapshot.activeRoom?.onlineNodeIds ?? [],
-          agentActivities: this.snapshot.activeRoom?.agentActivities ?? [],
+          onlineNodeIds: [],
+          agentActivities: [],
           messagesByChannel,
           lastAppliedSeq: payload.atSeq,
         }
@@ -703,9 +748,12 @@ export class ClientRoomModel {
       }
       case 'sync.catchup_done':
         if (this.snapshot.activeRoom) {
+          // Reset ephemeral slices before Hub's fresh post-catchup `presence` + `agent.activity` frames arrive!
           this.update({
             activeRoom: {
               ...this.snapshot.activeRoom,
+              onlineNodeIds: [],
+              agentActivities: [],
               lastAppliedSeq: Math.max(this.snapshot.activeRoom.lastAppliedSeq, payload.headSeq),
             },
           })

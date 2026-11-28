@@ -2,7 +2,7 @@
 
 - **日期**：2026-11-28
 - **基线版本**：`@deepseek-ai/dsh@0.2.3-alpha.2`（源码基线提交 [`4b399c3`](../../.dsh-commit)）、Node `v26.13.1`（Host / Web）与 Electron `44.11.6`（内置 Node `v24.22.3`）
-- **设计契约版本**：[L0 v2.7](../design/L0-architecture.md)、[L1 v6.6](../design/L1-domain-and-protocol.md)、[L2 v3.6](../design/L2-interfaces.md)、[开发计划 v1.2](../design/development-plan.md)
+- **设计契约版本**：[L0 v2.7](../design/L0-architecture.md)、[L1 v6.6](../design/L1-domain-and-protocol.md)、[L2 v3.7](../design/L2-interfaces.md)、[开发计划 v1.2](../design/development-plan.md)
 - **结论**：**P1 MVP 全部里程碑（`M0`–`M7`）开发与自动化真机联调通过**；所有 P0 临时兼容桩已清退，分层测试矩阵（`T0` + `T1` + `T2` + `T3`）全绿通过。
 
 ---
@@ -22,19 +22,23 @@
 
 ---
 
-## 二、M7 真实宿主联调捕获并闭环的 3 项关键兼容性修正（已合入 `L2 v3.6`）
+## 二、M7 真实宿主联调与复审闭环的关键修正（已合入 `L2 v3.7`）
 
-在 M7 启动两个完全隔离 `DSH_HOME` 的真实 `@deepseek-ai/dsh@0.2.3-alpha.2` Web 进程联调时，捕获并修复了纯内存 Mock 测试未能暴露的 3 处宿主运行态接缝差异：
+在 M7 启动两个完全隔离 `DSH_HOME` 的真实 `@deepseek-ai/dsh@0.2.3-alpha.2` Web 进程联调及随后的全栈代码复审中，捕获并闭环了以下关键宿主接缝与边界问题：
 
-1. **缺省角色预设解析与模型动态绑定（`compat.ts: createRoomSession / resumeRoomSession`）**：
-   - **现象**：真实 `dsh` Web / Desktop 的本地编码工具（`read`、`write`、`edit`、`bash`、`glob`、`grep` 等）均注册在默认角色预设 `'standard'` 内，而非根 `ctx`。当用户绑定 Agent 未显式填写 `agentPreset` 时，旧逻辑跳过了 `agentPresets.mount`，导致房间专用会话缺少本地编码工具。
-   - **修复**：对齐 DSH `api/session-controller/src/agent.ts:262-275, 468-476`，调用 `await agentPresets.resolve(requested)` 自动解析缺省预设（`'standard'`），在 `setup` 中安装 `installModelSelection(agentCtx)` 并挂载预设，同时将 `agentOptions` 改为读取 `agentDefaultModel.currentSelection()` 的动态 getter。
-2. **PTC 外层容器 `run_code` 透传放行（`compat.ts: READ_ONLY_GLOBAL_TOOLS`）**：
-   - **现象**：当用户在 DSH 中选用 PTC 模式预设时，模型仅直接调用无宿主副作用的沙箱容器工具 `run_code`（`RUN_CODE_NAME`），再由内部脚本调用嵌套工具。
-   - **修复**：对齐 DSH 官方 LiveShare `fork-enforcement.ts:338`（`noFileEffect: true`），将 `RUN_CODE_NAME` 加入 `READ_ONLY_GLOBAL_TOOLS` 透传外层容器，由其内部每一次嵌套工具调用继续独立经过 `tools/pre-execute` 接受 `writeScopes` 与本地审批检查。
-3. **上游根 `ctx` 沙箱审批事件同步广播（`compat.ts: installToolGuard`）**：
+1. **缺省角色预设解析、恢复期预设保持与模型动态绑定（`compat.ts: createRoomSession / resumeRoomSession`）**：
+   - **现象**：真实 `dsh` Web / Desktop 的本地编码工具（`read`、`write`、`edit`、`bash`、`glob`、`grep` 等）均注册在默认角色预设 `'standard'` 内，而非根 `ctx`。当用户绑定 Agent 未显式填写 `agentPreset` 时需自动解析 `'standard'`；同时若主人在会话中手动切换过角色预设，重启恢复时不可被默认预设覆盖。
+   - **修复**：对齐 DSH `api/session-controller/src/agent.ts:242, 262-275, 468-476`，新建会话调用 `await agentPresets.resolve(requested)`，恢复会话优先读取 `presetForSession(session) ?? header.agentPreset`，在 `setup` 中安装 `installModelSelection(agentCtx)` 并挂载预设，同时将 `agentOptions` 改为读取 `agentDefaultModel.currentSelection()` 的动态 getter，并在 `ensureRoomSession` 中增加按 `(ctx, sessionId)` 的并发单飞合并锁。
+2. **PTC 模式 `run_code` 强制本机审批防越界（`compat.ts: installToolGuard`）**：
+   - **现象**：DSH 的 `NodePtcRuntime` 在 `workspace-write` 会话下拉起真实 Node.js 子进程；若将 `run_code` 放入免审白名单，切换到 `'ptc'` 预设的模型可通过 `node:fs` 直接修改工作区内越界文件而绕过 `writeScopes`。
+   - **修复**：保持 `run_code` 不进入 `READ_ONLY_GLOBAL_TOOLS`，使其视同 `bash` 必须经过本机主人审批（`{ kind: 'ask' }`）。
+3. **上游根 `ctx` 沙箱审批事件同步广播与去重回收（`compat.ts: installToolGuard`）**：
    - **现象**：在真实 `dsh` Web 中，挂载在根 `ctx` 的 `sandbox-policy` / `fs-sandbox` 在 Cordis `tools/pre-execute` 瀑布流中先于子作用域 `agent.ctx` 运行；当上游直接返回 `{ kind: 'ask' }` 短路瀑布流时，`agent.ctx` 上的 `tools/pre-execute` 监听器不会被触发。
-   - **修复**：在 `installToolGuard` 中同时监听 `session/event` 的 `approval/asked` 事件，并按 `callId` 去重，确保无论审批请求来自 `writeScopes` 拦截还是宿主上游沙箱策略，均精确广播一次 `waiting_local_approval` 实时状态。
+   - **修复**：在 `installToolGuard` 中同时监听 `session/event` 的 `approval/asked` 事件，按 `callId` 去重并在 `tools/result` 后及时回收（附加 1024 上限淘汰）。
+4. **生命周期、断线瞬态清理与体验加固（`RoomManager` / `BrowserChannel` / `ClientRoomModel` / `cli.js`）**：
+   - 带持久环境变量 `DSH_ROOM_JOIN` 重启时，若目标房间已配对重连则跳过重复 `joinRoom`，防止误消费已失效一次性票据；
+   - 队长“停止托管”后点选 `'idle'` 房间支持只读浏览本机保留的 `room.v1.sqlite` 历史与任务，并在顶部提供一键“恢复托管”（中继模式自动从注册表回填地址）；
+   - 前端在房间离线、`sync.baseline_end` 与 `sync.catchup_done` 时清空旧 `onlineNodeIds` / `agentActivities`，消除断线期间已结束的幽灵活动状态；点击“回复串”进入草稿态 `ThreadPane`，不再自动发出硬编码英文占位消息；`cli.js` 对缺失 `dsh` 可执行文件显式捕获 `ENOENT`。
 
 ---
 
