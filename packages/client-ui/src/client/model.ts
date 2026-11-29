@@ -3,6 +3,7 @@ import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   BrowserDownstreamFrameSchema,
   DEFAULT_GENERAL_CHANNEL_ID,
+  HANDLE_PATTERN,
   mintUuidV7Hex,
   type ActorId,
   type ActorView,
@@ -18,6 +19,7 @@ import {
   type InviteMode,
   type LocalAgentBinding,
   type LocalRoomSummary,
+  type LocalWorkspaceSummary,
   type MemoryDocView,
   type MessageId,
   type MessageView,
@@ -68,6 +70,7 @@ export interface ClientRoomUiSnapshot {
   readonly localNodeId: NodeId | null
   readonly rooms: readonly LocalRoomSummary[]
   readonly bindings: readonly LocalAgentBinding[]
+  readonly localWorkspaces: readonly LocalWorkspaceSummary[]
   readonly totalMentions: number
   readonly activeRoomId: RoomId | null
   readonly activeChannelId: ChannelId
@@ -107,6 +110,57 @@ function emptyActiveRoom(roomId: RoomId): ActiveRoomViewState {
   }
 }
 
+const DEFAULT_ZH_PERSONAS = ['小林', '阿杰', '知夏', '明远', '星河', '苏铭', '子轩', '老陈'] as const
+const DEFAULT_EN_PERSONAS = ['alex', 'maya', 'leo', 'sam', 'noah', 'iris', 'kai', 'zoe'] as const
+
+/** Pick a valid, collision-free, human-like persona name for a newly added local Agent. */
+export function suggestAgentHandle(params: {
+  personaPool?: readonly string[]
+  locale?: 'zh' | 'en'
+  ownerHandle?: string
+  workspacePath?: string
+  existingHandles?: ReadonlySet<string>
+  excludeCurrent?: string
+} = {}): string {
+  const rawPool = params.personaPool && params.personaPool.length > 0
+    ? params.personaPool
+    : params.locale === 'en'
+      ? DEFAULT_EN_PERSONAS
+      : DEFAULT_ZH_PERSONAS
+
+  const taken = new Set<string>()
+  if (params.existingHandles) {
+    for (const h of params.existingHandles) taken.add(h.toLowerCase())
+  }
+  if (params.ownerHandle) {
+    taken.add(params.ownerHandle.toLowerCase())
+  }
+  const currentNorm = params.excludeCurrent?.trim().replace(/^@+/, '').toLowerCase()
+
+  const normalizedPool = rawPool
+    .map(p => p.trim().toLowerCase())
+    .filter(p => HANDLE_PATTERN.test(p))
+  const list = normalizedPool.length > 0 ? normalizedPool : [...DEFAULT_ZH_PERSONAS]
+  const currentIdx = currentNorm ? list.indexOf(currentNorm) : -1
+  const startIdx = currentIdx >= 0 ? currentIdx + 1 : 0
+
+  for (let offset = 0; offset < list.length; offset++) {
+    const candidate = list[(startIdx + offset) % list.length]!
+    if (candidate !== currentNorm && !taken.has(candidate)) {
+      return candidate
+    }
+  }
+
+  const base = list[startIdx % list.length]!
+  for (let i = 2; i < 100; i++) {
+    const candidate = `${base}-${i}`
+    if (HANDLE_PATTERN.test(candidate) && candidate !== currentNorm && !taken.has(candidate)) {
+      return candidate
+    }
+  }
+  return base
+}
+
 function mergeMessagesSorted(existing: readonly MessageView[], incoming: readonly MessageView[]): MessageView[] {
   const map = new Map<number, MessageView>()
   for (const m of existing) map.set(m.seq, m)
@@ -125,6 +179,7 @@ export class ClientRoomModel {
     localNodeId: null,
     rooms: [],
     bindings: [],
+    localWorkspaces: [],
     totalMentions: 0,
     activeRoomId: null,
     activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
@@ -278,6 +333,9 @@ export class ClientRoomModel {
 
   openDialog(dialog: DialogState): void {
     this.update({ dialog, lastError: null })
+    if (dialog?.kind === 'bind_agent') {
+      void this.refreshLocalWorkspaces().catch(() => {})
+    }
   }
 
   closeDialog(): void {
@@ -418,6 +476,14 @@ export class ClientRoomModel {
       actorId,
     })
     return res.sessionId
+  }
+
+  async refreshLocalWorkspaces(): Promise<readonly LocalWorkspaceSummary[]> {
+    const res = await this.callRegistry<{ workspaces: LocalWorkspaceSummary[] }>({
+      kind: 'registry.list_workspaces',
+    })
+    this.update({ localWorkspaces: res.workspaces })
+    return res.workspaces
   }
 
   // ---------------------------------------------------------------------------
@@ -590,6 +656,7 @@ export class ClientRoomModel {
           ...(frame.localNodeId ? { localNodeId: frame.localNodeId } : {}),
           rooms: frame.rooms,
           bindings: frame.bindings,
+          ...(frame.localWorkspaces ? { localWorkspaces: frame.localWorkspaces } : {}),
           totalMentions,
           activeRoomId: nextActiveId,
           ...(switched ? { activeRoom: nextActiveId ? emptyActiveRoom(nextActiveId) : null, activeThreadId: null } : {}),

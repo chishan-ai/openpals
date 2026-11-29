@@ -31,8 +31,12 @@ export const NodeIdSchema = brandedRegex<NodeId>(/^node_[0-9a-f]{16}$/, 'NodeId'
 /** ActorId: `act_` + 2..48 lowercase alphanumeric/hyphen/underscore chars. */
 export const ActorIdSchema = brandedRegex<ActorId>(/^act_[a-z0-9_-]{2,48}$/, 'ActorId')
 
-/** Handle: 2..32 chars, starts with `[a-z0-9]`, followed by `[a-z0-9-]` (L1 §1.2). */
-export const HandleSchema = brandedRegex<Handle>(/^[a-z0-9][a-z0-9-]{1,31}$/, 'Handle')
+/**
+ * Handle: 1..32 chars if starting with a CJK character, or 2..32 chars if starting with `[a-z0-9]`,
+ * followed by lowercase ASCII alphanumeric, CJK characters, `_`, or `-` (L1 §1.2).
+ */
+export const HANDLE_PATTERN = /^(?:[\u3400-\u9fff\uf900-\ufaff][a-z0-9\u3400-\u9fff\uf900-\ufaff_-]{0,31}|[a-z0-9][a-z0-9\u3400-\u9fff\uf900-\ufaff_-]{1,31})$/
+export const HandleSchema = brandedRegex<Handle>(HANDLE_PATTERN, 'Handle')
 
 /** ChannelId: `ch_` + 2..48 lowercase alphanumeric/hyphen/underscore chars (default `ch_general`). */
 export const ChannelIdSchema = brandedRegex<ChannelId>(/^ch_[a-z0-9_-]{2,48}$/, 'ChannelId')
@@ -112,21 +116,50 @@ export const DEFAULT_GENERAL_CHANNEL_ID = 'ch_general' as ChannelId
 
 /**
  * Extract unique `@handle` mentions from Markdown text while ignoring fenced/inline code blocks
- * and email local-parts (e.g. `dev@company.com`), optionally excluding `excludeHandle` (L1 §7.6).
+ * and email local-parts (e.g. `dev@company.com`), optionally excluding `excludeHandle`.
+ * Supports Chinese and mixed CJK/ASCII handles; when `knownHandles` is supplied, also resolves
+ * unspaced Chinese prose right after a CJK handle (e.g. `@小林帮我看下接口` -> `小林`).
  */
-export function extractMentions(bodyMd: string, excludeHandle?: string): Handle[] {
+export function extractMentions(
+  bodyMd: string,
+  excludeHandle?: string,
+  knownHandles?: Iterable<string>,
+): Handle[] {
   const withoutFences = bodyMd
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/~~~[\s\S]*?~~~/g, ' ')
     .replace(/`[^`\n]+`/g, ' ')
+  const excluded = excludeHandle?.toLowerCase()
+  const knownSet = knownHandles
+    ? new Set(Array.from(knownHandles, h => h.toLowerCase()))
+    : undefined
+  const cjkPrefixes = knownSet
+    ? [...knownSet]
+        .filter(h => /[\u3400-\u9fff\uf900-\ufaff]$/.test(h))
+        .sort((a, b) => b.length - a.length)
+    : []
+
   const seen = new Set<string>()
   const out: Handle[] = []
-  const re = /(?:^|[^a-zA-Z0-9._+-])@([a-z0-9][a-z0-9-]{1,31})(?![a-z0-9-])/g
+  const re = /(?<![a-zA-Z0-9._+-])@([a-zA-Z0-9\u3400-\u9fff\uf900-\ufaff][a-zA-Z0-9\u3400-\u9fff\uf900-\ufaff_-]*)/g
   for (const m of withoutFences.matchAll(re)) {
-    const handle = m[1]
-    if (handle !== undefined && handle !== excludeHandle && !seen.has(handle)) {
-      seen.add(handle)
-      out.push(handle as Handle)
+    const rawRun = m[1]?.toLowerCase()
+    if (!rawRun) continue
+
+    let matched: string | undefined
+    if (knownSet) {
+      if (knownSet.has(rawRun)) {
+        matched = rawRun
+      } else {
+        matched = cjkPrefixes.find(prefix => rawRun.startsWith(prefix))
+      }
+    } else if (HANDLE_PATTERN.test(rawRun)) {
+      matched = rawRun
+    }
+
+    if (matched !== undefined && matched !== excluded && !seen.has(matched)) {
+      seen.add(matched)
+      out.push(matched as Handle)
     }
   }
   return out

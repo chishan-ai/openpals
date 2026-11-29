@@ -228,6 +228,12 @@ export const LocalRoomSummarySchema = z.object({
 })
 export type LocalRoomSummary = z.infer<typeof LocalRoomSummarySchema>
 
+export const LocalWorkspaceSummarySchema = z.object({
+  path: z.string().min(1).max(1024),
+  title: z.string().min(1).max(240),
+})
+export type LocalWorkspaceSummary = z.infer<typeof LocalWorkspaceSummarySchema>
+
 export const LocalAgentBindingSchema = z.object({
   roomId: RoomIdSchema,
   actorId: ActorIdSchema,

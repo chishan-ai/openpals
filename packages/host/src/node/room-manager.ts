@@ -1,8 +1,8 @@
 import { existsSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { SessionId } from '../compat.js'
+import { listLocalWorkspaces as readRegistryWorkspaces, type SessionId } from '../compat.js'
 import {
   createRoomId,
   formatInviteUri,
@@ -17,6 +17,7 @@ import {
   type InviteMode,
   type LocalAgentBinding,
   type LocalRoomSummary,
+  type LocalWorkspaceSummary,
   type NodeId,
   type PushFrame,
   type RoomId,
@@ -481,6 +482,24 @@ export class RoomManager {
 
   async ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<{ sessionId: SessionId }> {
     return await this.agentBridge.ensureSession(roomId, actorId)
+  }
+
+  /** Return deduplicated local workspaces from DSH `workspaceRegistry` plus previously bound directories. */
+  listLocalWorkspaces(): LocalWorkspaceSummary[] {
+    const out: LocalWorkspaceSummary[] = []
+    const seen = new Set<string>()
+    for (const ws of readRegistryWorkspaces(this.ctx)) {
+      if (seen.has(ws.path)) continue
+      seen.add(ws.path)
+      out.push(ws)
+    }
+    for (const b of this.bindingsStore.list()) {
+      const p = b.workspacePath.trim()
+      if (!p || seen.has(p)) continue
+      seen.add(p)
+      out.push({ path: p, title: basename(p) || p })
+    }
+    return out
   }
 
   markRoomRead(roomId: RoomId, upToSeq: number): void {

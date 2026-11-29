@@ -1,6 +1,10 @@
-# `dsh-multiplayer` L2 设计（v3.7）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.9）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **v3.9 说明**：承接 [L1 v6.8](L1-domain-and-protocol.md) 中文名字与交互优化：`BindAgentDialog`（4.2）将更显著的「Agent 名字」置于首项，支持中文及中英混排名字，默认从拟人化名字池（如 `小林`、`阿杰`、`知夏` / `alex`、`maya`）自动预填未占用名字并支持一键换名；界面中 Threads 中文术语统一对齐飞书风格「话题」（`回复话题` / `查看话题` / `话题`）。
+>
+> **v3.8 说明**：承接 [L1 v6.7](L1-domain-and-protocol.md) 极简添加本机 Agent 改版：`compat.ts`（2.8）新增 `listLocalWorkspaces(ctx)`，`RoomManager`（2.2）新增 `listLocalWorkspaces()` 合并本机 DSH 工作区与已绑定目录；`BindAgentDialog`（4.2）收敛为「本地项目目录预选 + 自动防重名 `@handle` + 选填职责说明」单一路径，侧边栏支持状态标签本地化与待审批一键高亮跳转。
+>
 > **v3.7 说明**：合入 M7 后代码与安全复审修正：（1）核实 DSH `NodePtcRuntime` 在 `workspace-write` 下拉起真实 Node.js 子进程，`installToolGuard` 从免审集合移除 `run_code`（要求本机主人审批，防止绕过 `writeScopes`）；（2）`resumeRoomSession` 恢复时优先读取会话自身已持久化的 `presetForSession` / `header.agentPreset`，缺省时才回退 `agentPresets.resolve(undefined)`；（3）`ensureRoomSession` 增加按 `(ctx, sessionId)` 的并发单飞合并锁；（4）同步 §2.4 `MainToWorker` / `WorkerToMain` 惰性监听与盲中继绑定帧定义。
 >
 > **v3.6 说明**：合入 M7 真机双实例验收修正：`createRoomSession` / `resumeRoomSession`（2.8）对齐 DSH `session-controller`，通过 `agentPresets.resolve(requested)` 解析缺省角色预设（如 Web/Desktop 默认 `'standard'`）并在 `setup` 中安装 `installModelSelection(agentCtx)` + `agentPresets.mount`，同时使用 `agentDefaultModel.currentSelection()` 动态属性访问器构造 `agentOptions`；`installToolGuard`（2.9）同时监听 `session/event` 的 `approval/asked` 并按 `callId` 去重，确保上游根 `ctx` 沙箱策略提前返回 `{ kind: 'ask' }` 时同样向房间广播 `waiting_local_approval`。
@@ -136,6 +140,8 @@ interface RoomManager {
   unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void>
   /** 前端点击“打开会话”时调用：若预留 Session 尚未落盘则立即惰性创建（blank 期间暂不挂工作区），返回可被 uiWorkspace.openSession 打开的 SessionId */
   ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<{ sessionId: SessionId }>
+  /** 读取本机 DSH `workspaceRegistry` 与历史已绑定工作区目录（去重保序），供添加弹窗默认预选 */
+  listLocalWorkspaces(): LocalWorkspaceSummary[]
   /** 推进本机在该房间的已读游标 lastReadSeq，重算并广播 unreadCount / mentionCount */
   markRoomRead(roomId: RoomId, upToSeq: number): void
 

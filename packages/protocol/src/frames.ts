@@ -19,6 +19,7 @@ import {
   InviteModeSchema,
   LocalAgentBindingSchema,
   LocalRoomSummarySchema,
+  LocalWorkspaceSummarySchema,
   MessageBlockSchema,
   NodeRoleSchema,
   ThreadStatusSchema,
@@ -401,6 +402,7 @@ export const BrowserDownstreamFrameSchema = z.union([
     localNodeId: NodeIdSchema.optional(),
     rooms: z.array(LocalRoomSummarySchema),
     bindings: z.array(LocalAgentBindingSchema),
+    localWorkspaces: z.array(LocalWorkspaceSummarySchema).optional(),
   }),
   z.object({
     kind: z.literal('registry.updated'),
@@ -511,6 +513,10 @@ export const BrowserUpstreamFrameSchema = z.discriminatedUnion('kind', [
     reqId: z.string().min(1).max(80),
     roomId: RoomIdSchema,
     actorId: ActorIdSchema,
+  }),
+  z.object({
+    kind: z.literal('registry.list_workspaces'),
+    reqId: z.string().min(1).max(80),
   }),
   z.object({
     kind: z.literal('room.mark_read'),

@@ -93,14 +93,23 @@ export function MemberPanel(props: {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', paddingLeft: '10px', borderLeft: '2px solid var(--dsw-color-border-subtle)' }}>
                   {agentActors.map((ag) => {
                     const act = actMap.get(ag.actorId)
+                    const actLabel = !act || act.phase === 'idle'
+                      ? undefined
+                      : act.phase === 'thinking'
+                        ? props.t('activityThinking')
+                        : act.phase === 'running_tool'
+                          ? props.t('activityRunningTool')
+                          : act.phase === 'waiting_local_approval'
+                            ? props.t('activityWaitingApproval')
+                            : props.t('activityBudgetPaused')
                     return (
                       <div key={ag.actorId} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                           <span>@{ag.handle}</span>
                           <Tag tone="quiet">AI</Tag>
-                          {act && (
+                          {act && actLabel && (
                             <Tag tone={act.phase === 'waiting_local_approval' ? 'warning' : act.phase === 'budget_paused' ? 'danger' : 'info'}>
-                              {act.phase}
+                              {actLabel}
                             </Tag>
                           )}
                         </div>

@@ -1141,14 +1141,17 @@ export class RoomHub {
             )
           }
 
-          const rawMentions = extractMentions(action.bodyMd, caller.handle)
+          const activeActorRows = this.db
+            .prepare('SELECT * FROM actors WHERE enabled = 1')
+            .all() as unknown as ActorRow[]
+          const actorByHandle = new Map(activeActorRows.map(r => [r.handle, r]))
+          const rawMentions = extractMentions(action.bodyMd, caller.handle, actorByHandle.keys())
           const mentionedActors: ActorRow[] = []
           const validHandles: Handle[] = []
           const offlineMentions: Handle[] = []
-          const actorByHandleStmt = this.db.prepare('SELECT * FROM actors WHERE handle = ? AND enabled = 1')
 
           for (const h of rawMentions) {
-            const targetRow = actorByHandleStmt.get(h) as ActorRow | undefined
+            const targetRow = actorByHandle.get(h)
             if (!targetRow) continue
             validHandles.push(h)
             mentionedActors.push(targetRow)

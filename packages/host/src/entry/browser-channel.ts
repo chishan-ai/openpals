@@ -64,6 +64,7 @@ export class BrowserChannel {
           localNodeId: this.manager.identity.nodeId,
           rooms: [...nextRooms],
           bindings: [...this.manager.bindings.current],
+          localWorkspaces: this.manager.listLocalWorkspaces(),
         })
         return
       }
@@ -117,6 +118,7 @@ export class BrowserChannel {
       localNodeId: this.manager.identity.nodeId,
       rooms: [...this.manager.rooms.current],
       bindings: [...this.manager.bindings.current],
+      localWorkspaces: this.manager.listLocalWorkspaces(),
     })
 
     ws.on('message', (raw) => {
@@ -360,6 +362,12 @@ export class BrowserChannel {
           const { sessionId } = await this.manager.ensureAgentSession(frame.roomId, frame.actorId)
           return { sessionId: String(sessionId) }
         })
+        return
+
+      case 'registry.list_workspaces':
+        await this.replyRegistry(ws, frame.reqId, async () => ({
+          workspaces: this.manager.listLocalWorkspaces(),
+        }))
         return
     }
   }

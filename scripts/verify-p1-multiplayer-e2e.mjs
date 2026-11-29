@@ -406,10 +406,9 @@ async function clickRoomsNav(page) {
   })
 }
 
-async function bindAgentViaDialog(page, { handle, name, role, workspacePath }) {
+async function bindAgentViaDialog(page, { handle, role, workspacePath }) {
   await page.getByTestId('sidebar-bind-agent-btn').click()
   await page.getByTestId('bind-agent-handle-input').fill(handle)
-  await page.getByTestId('bind-agent-name-input').fill(name)
   await page.getByTestId('bind-agent-role-input').fill(role)
   await page.getByTestId('bind-agent-workspace-input').fill(workspacePath)
   await page.getByTestId('bind-agent-confirm').click()

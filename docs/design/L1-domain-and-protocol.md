@@ -1,6 +1,10 @@
-# `dsh-multiplayer` L1 设计（v6.6）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.8）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
+> **v6.8 说明**：`Handle`（1.2）与 `@提及` 解析（7.6）放开中文及中英混合名字支持（CJK 首字符允许 1..32 位，ASCII 首字符允许 2..32 位，字符集支持中文汉字、小写字母、数字、`_`、`-`）；Hub 在 `message.send` 结合房间启用成员名单做中文无空格前缀匹配（如 `@小林帮我看下接口` 可精准唤醒 `@小林`）。
+>
+> **v6.7 说明**：简化添加本机 Agent 流程：`/multiplayer/ws` 下行 `registry.snapshot` 附带可选 `localWorkspaces?: LocalWorkspaceSummary[]`，上行新增 `registry.list_workspaces` 查询本机 `workspaceRegistry` 与已绑定工作区目录，供前端自动预选目录与生成可用 `@handle`。
+>
 > **v6.6 说明**：合入 M6a 浏览器通道落地修正：`/multiplayer/ws` 下行 `registry.snapshot` 附带可选 `localNodeId?: NodeId`，供多成员房间下前端 `ClientRoomModel` 精确识别本机人类 Actor（无需猜测或依赖是否已绑定私有 Agent）。
 >
 > **v6.5 说明**：合入 M2/M3a 二次复核修正：撤回“业务失败写 `command_receipts`”（仅提交成功的写指令在同一事务内记回执，避免失败回执挤占 5,000 条去重窗口）；在协议层按 JSON UTF-8 字节定稿大文本字段上限（`bodyMd <= 64 KiB`、`contentMd <= 96 KiB`、`description <= 32 KiB`、`resultSummary` / `note` / `handoffNote <= 16 KiB`），保证任意合法字段组合均低于 `112 KiB` 单事件上限；明确队长跨人删任务与 `actor.set_enabled` 仅限人类 Actor（队长节点名下的私有 Agent 不继承人类队长特权）；`MirrorStore` 快照改为收齐分片后在 `sync.baseline_end` 单事务原子替换，中途断线不破坏原有离线镜像；记录 `rooms_registry.json` 的 `tls` 字段并统一 §5.5 `message.posted.thread` 说明。
@@ -36,7 +40,7 @@ RoomManager（每台 dsh 一个：同时托管 M 个房间 + 加入 K 个他人�
 | `RoomId` | `room_01967a8f…` | 队长建房（UUIDv7） | 所有跨机握手和本机浏览器帧都显式携带 |
 | `NodeId` | `node_3fa9c1…` | 本机首次启动 | 必须等于 `node_` + Ed25519 公钥 SHA-256 前 16 位十六进制，Hub 握手时校验；所有房间共用（已知限制：不同房间的队长能认出同一台机器） |
 | `ActorId` | `act_01967a90…` | Hub | 人类、成员私有 Agent、常驻公共 Agent 统一主键 |
-| `Handle` | `alice`、`a1-fe`、`room-pm` | 注册时指定 | 房间内唯一，`^[a-z0-9][a-z0-9-]{1,31}$`，用于 `@` 提及 |
+| `Handle` | `小林`、`阿杰`、`alice`、`a1-fe` | 注册时指定 | 房间内唯一，支持中文汉字、小写字母、数字、`_`、`-`（中文首字符 1..32 位，ASCII 首字符 2..32 位），用于 `@` 提及 |
 | `ChannelId` / `ThreadId` / `MessageId` | `ch_general`、`th_…`、`msg_…` | Hub | 建房默认创建 `ch_general` |
 | `TaskId` | `task-1` | Hub 房间内自增 | |
 | `EventSeq` | `1, 2, 3…` | Hub | 每个房间独立单调递增，是同步游标 |
@@ -495,7 +499,7 @@ type PushFrame =
 
 ```ts
 type BrowserDownstreamFrame =
-  | { kind: 'registry.snapshot'; localNodeId?: NodeId; rooms: LocalRoomSummary[]; bindings: LocalAgentBinding[] }
+  | { kind: 'registry.snapshot'; localNodeId?: NodeId; rooms: LocalRoomSummary[]; bindings: LocalAgentBinding[]; localWorkspaces?: LocalWorkspaceSummary[] }
   | { kind: 'registry.updated'; room: LocalRoomSummary }   // 连接状态、未读数、@ 角标、待配对请求
   | { kind: 'bindings.updated'; bindings: LocalAgentBinding[] }
   | { kind: 'registry.result'; reqId: string; ok: true; data?: unknown }
@@ -517,6 +521,7 @@ type BrowserUpstreamFrame =
       roleSummary: string; workspacePath: string; agentPreset?: string; dailyTokenLimit?: number }
   | { kind: 'registry.unbind_local_agent'; reqId: string; roomId: RoomId; actorId: ActorId }
   | { kind: 'registry.ensure_agent_session'; reqId: string; roomId: RoomId; actorId: ActorId } // 前端跳转“打开会话”前通知 Host 惰性落盘预留 Session，返回 { sessionId }
+  | { kind: 'registry.list_workspaces'; reqId: string }     // 打开添加弹窗时拉取本机最新工作区列表，返回 { workspaces }
   | { kind: 'room.mark_read'; roomId: RoomId; upToSeq: number }     // 推进本机该房间已读游标 lastReadSeq，更新 unreadCount / mentionCount
   | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }   // 只允许本机人类 Actor 身份；Host 丢弃 causeSeqs，拒绝 wake.ack
 ```

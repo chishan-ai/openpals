@@ -19,8 +19,9 @@ import { ThreadPane } from './components/ThreadPane.js'
 import { RoomDialogs } from './dialogs/RoomDialogs.js'
 import { en, zh, type MultiplayerLocaleKey } from './i18n.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
+import { suggestAgentHandle } from './dialogs/BindAgentDialog.js'
 
-export { ClientRoomModel, type ClientRoomUiSnapshot, type MultiplayerLocaleKey }
+export { ClientRoomModel, suggestAgentHandle, type ClientRoomUiSnapshot, type MultiplayerLocaleKey }
 
 interface UiWorkspaceBridge {
   openSession(sessionId: string): void
@@ -247,6 +248,18 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
       <RoomDialogs
         dialog={state.dialog}
         rooms={state.rooms}
+        localWorkspaces={state.localWorkspaces}
+        ownerHandle={model.findLocalHumanActor()?.handle}
+        existingHandles={new Set([
+          ...(activeRoom?.actors.filter(a => a.enabled).map(a => a.handle) ?? []),
+          ...state.bindings.filter(b => b.roomId === state.activeRoomId).map(b => b.handle),
+        ])}
+        takenByOthersHandles={new Set(
+          (activeRoom?.actors ?? [])
+            .filter(a => a.enabled && (a.kind !== 'member_agent' || (state.localNodeId !== null && a.nodeId !== state.localNodeId)))
+            .map(a => a.handle),
+        )}
+        boundWorkspacePaths={state.bindings.map(b => b.workspacePath)}
         onClose={() => model.closeDialog()}
         onHostRoom={input => model.hostRoom(input)}
         onJoinRoom={input => model.joinRoom(input)}

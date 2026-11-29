@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Checkbox, Input, Modal, SegmentedTabs, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { Handle, InviteMode, LocalRoomSummary, NodeId, RoomId } from '@dsh-multiplayer/protocol'
+import type { Handle, InviteMode, LocalRoomSummary, LocalWorkspaceSummary, NodeId, RoomId } from '@dsh-multiplayer/protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import type { DialogState } from '../model.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
@@ -8,6 +8,11 @@ import { BindAgentDialog } from './BindAgentDialog.js'
 export function RoomDialogs(props: {
   readonly dialog: DialogState
   readonly rooms: readonly LocalRoomSummary[]
+  readonly localWorkspaces?: readonly LocalWorkspaceSummary[]
+  readonly ownerHandle?: string
+  readonly existingHandles?: ReadonlySet<string>
+  readonly takenByOthersHandles?: ReadonlySet<string>
+  readonly boundWorkspacePaths?: readonly string[]
   readonly onClose: () => void
   readonly onHostRoom: (input: { name: string; mode: InviteMode; relayUrl?: string }) => Promise<unknown>
   readonly onJoinRoom: (input: { inviteUri: string; displayName?: string }) => Promise<unknown>
@@ -32,6 +37,11 @@ export function RoomDialogs(props: {
     return (
       <BindAgentDialog
         roomId={dialog.roomId}
+        localWorkspaces={props.localWorkspaces}
+        ownerHandle={props.ownerHandle}
+        existingHandles={props.existingHandles}
+        takenByOthersHandles={props.takenByOthersHandles}
+        boundWorkspacePaths={props.boundWorkspacePaths}
         onClose={props.onClose}
         onBind={props.onBindAgent}
         onPickDirectory={props.onPickDirectory}

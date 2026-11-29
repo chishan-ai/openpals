@@ -30,7 +30,7 @@ import {
   stripInviteFragmentForLog,
 } from '../packages/bundle/lib/index.js'
 import MultiplayerHostService from '../packages/host/lib/index.js'
-import { ClientRoomModel } from '../packages/client-ui/src/client/model.js'
+import { ClientRoomModel, suggestAgentHandle } from '../packages/client-ui/src/client/model.js'
 
 function wrapWs(url: string): ConnectionWebSocket {
   const ws = new WebSocket(url)
@@ -197,14 +197,37 @@ describe('M6b TaskBoard/MemberPanel/BindAgent Model Actions & Bundle CLI (T1/T2)
     await waitFor(() => bob.model.current.rooms[0]?.connection === 'connected')
     await waitFor(() => (bob.model.current.activeRoom?.actors.length ?? 0) >= 2)
 
-    // 1. Bind `@a1-fe` via `ClientRoomModel.bindAgent`, then call `ensureAgentSession` ("Open session" flow)
+    // 1. Verify `localWorkspaces` auto-discovery & persona-based collision-free `suggestAgentHandle`, then bind `@小林`
+    expect(alice.model.current.localWorkspaces).toEqual([{ path: alice.repoDir, title: 'repo' }])
+    alice.model.openDialog({ kind: 'bind_agent', roomId })
+    const refreshedWs = await alice.model.refreshLocalWorkspaces()
+    expect(refreshedWs).toEqual([{ path: alice.repoDir, title: 'repo' }])
+    expect(
+      suggestAgentHandle({
+        ownerHandle: 'alice',
+        existingHandles: new Set(['alice']),
+      }),
+    ).toBe('小林')
+    expect(
+      suggestAgentHandle({
+        ownerHandle: 'alice',
+        existingHandles: new Set(['alice', '小林']),
+      }),
+    ).toBe('阿杰')
+    expect(
+      suggestAgentHandle({
+        locale: 'en',
+        ownerHandle: 'alice',
+        existingHandles: new Set(['alice', 'alex']),
+      }),
+    ).toBe('maya')
+
     const bound = await alice.model.bindAgent({
       roomId,
-      handle: 'a1-fe' as Handle,
-      displayName: 'Alice FE',
+      handle: '小林' as Handle,
+      displayName: '@小林',
       roleSummary: 'Frontend UI',
       workspacePath: alice.repoDir,
-      dailyTokenLimit: 100_000,
     })
     const sessionId = await alice.model.ensureAgentSession(roomId, bound.actorId)
     expect(sessionId).toBe(bound.sessionId)
