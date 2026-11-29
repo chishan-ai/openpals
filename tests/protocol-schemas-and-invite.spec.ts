@@ -145,7 +145,7 @@ describe('M1 Protocol: Browser Purity, Branded IDs, Schemas, and Invite Codec', 
     expect(() => parseInviteUri(`dshm://127.0.0.1:0/${roomId}?m=direct&t=tk12&h=${fp}#${bytesToBase64Url(psk)}`)).toThrow(InvalidInviteError)
   })
 
-  it('extracts @handle mentions while ignoring code blocks, emails, duplicates, and self-mentions', () => {
+  it('extracts @handle mentions (including CJK and unspaced Chinese prose) while ignoring code blocks, emails, duplicates, and self-mentions', () => {
     const md = [
       '请 @b1-api 和 @a2-qa 看一下（抄送 @b1-api），联系 dev@company.com。',
       '行内 `@fake-inline` 不唤醒，代码块也不唤醒：',
@@ -155,6 +155,9 @@ describe('M1 Protocol: Browser Purity, Branded IDs, Schemas, and Invite Codec', 
       '(@alice 自己发的不算)',
     ].join('\n')
     expect(extractMentions(md, 'alice')).toEqual(['b1-api', 'a2-qa'])
+
+    const zhMd = '麻烦 @小林，再请 @阿杰帮我看一下今天新改的结账页接口为什么超时（@小林 已收到）'
+    expect(extractMentions(zhMd, '王强', ['王强', '小林', '阿杰', 'alex'])).toEqual(['小林', '阿杰'])
   })
 
   it('validates DomainEvents, TaskTransitions, BrowserUpstream/Downstream frames, and Relay binary frames', () => {

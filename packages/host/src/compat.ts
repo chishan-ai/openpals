@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { installModelSelection, type Agent, type AgentHandle, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
@@ -21,7 +21,7 @@ import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 export { defineTool }
 export type { Agent, SessionId, UserMessage }
 import type {} from '@deepseek-ai/dsh-workspace'
-import type { ChannelId, Handle, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
+import type { ChannelId, Handle, LocalWorkspaceSummary, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -453,6 +453,27 @@ function defaultAgentOptions(ctx: Context): AgentOptions | undefined {
       return defaults.currentSelection().reasoningEffort
     },
   }
+}
+
+/** Read ordered local DSH workspaces (`ctx.workspaceRegistry.list()`) for one-click picker in UI. */
+export function listLocalWorkspaces(ctx: Context): LocalWorkspaceSummary[] {
+  const reg = ctx.get('workspaceRegistry') as
+    | { list?: () => readonly { readonly path: string; readonly title?: string }[] }
+    | undefined
+  const rawList = typeof reg?.list === 'function' ? reg.list() : []
+  const seen = new Set<string>()
+  const out: LocalWorkspaceSummary[] = []
+  for (const item of rawList) {
+    const cleanPath = typeof item.path === 'string' ? item.path.trim() : ''
+    if (!cleanPath) continue
+    const norm = resolve(cleanPath)
+    if (seen.has(norm)) continue
+    seen.add(norm)
+    const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
+    const title = rawTitle || basename(norm) || norm
+    out.push({ path: norm, title })
+  }
+  return out
 }
 
 async function resolveRoomAgentPreset(ctx: Context, requested?: string): Promise<string | undefined> {

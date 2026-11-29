@@ -167,6 +167,10 @@ async function main() {
     await page.getByTestId('channel-send-btn').click()
     const replyBtn = page.locator('[data-testid^="reply-msg-btn-"]').first()
     await replyBtn.waitFor({ state: 'visible' })
+    const replyBtnLabel = (await replyBtn.textContent())?.trim()
+    if (replyBtnLabel !== '回复话题') {
+      throw new Error(`Expected Feishu-style "回复话题" button, got: "${replyBtnLabel}"`)
+    }
     await replyBtn.click()
 
     await page.getByTestId('thread-pane').waitFor({ state: 'visible' })
@@ -187,16 +191,31 @@ async function main() {
     await page.getByTestId('task-claim-btn-task-1').click()
     await page.getByTestId('task-complete-btn-task-1').waitFor({ state: 'visible' })
 
-    // 6. Bind local agent `@a1-fe` -> verify "打开会话" (`open-agent-session-a1-fe`) navigates to `[Room] @a1-fe`!
+    // 6. Bind local agent with prefilled Chinese persona (`@小林`) + test shuffle (`@阿杰`) + "打开会话"!
     await page.getByTestId('sidebar-bind-agent-btn').click()
-    await page.getByTestId('bind-agent-handle-input').fill('a1-fe')
-    await page.getByTestId('bind-agent-name-input').fill('前端助手')
-    await page.getByTestId('bind-agent-role-input').fill('负责前端组件')
+    await page.getByTestId('bind-agent-handle-input').waitFor({ state: 'visible' })
+    const prefilledHandle = await page.getByTestId('bind-agent-handle-input').inputValue()
+    if (prefilledHandle !== '小林') {
+      throw new Error(`Expected persona handle "小林" in BindAgentDialog, got: "${prefilledHandle}"`)
+    }
+    await page.getByTestId('bind-agent-shuffle-name').click()
+    const shuffledHandle = await page.getByTestId('bind-agent-handle-input').inputValue()
+    if (shuffledHandle !== '阿杰') {
+      throw new Error(`Expected shuffled persona handle "阿杰", got: "${shuffledHandle}"`)
+    }
+    if (process.env.CAPTURE_UI_DIR) {
+      await page.waitForTimeout(250)
+      await page.screenshot({ path: join(process.env.CAPTURE_UI_DIR, 'live-dialog.png') })
+    }
+    await page.getByTestId('bind-agent-role-input').fill('负责结账页前端组件与接口联调')
     await page.getByTestId('bind-agent-workspace-input').fill(demoRepo)
     await page.getByTestId('bind-agent-confirm').click()
 
-    const openSessBtn = page.getByTestId('open-agent-session-a1-fe')
+    const openSessBtn = page.getByTestId('open-agent-session-阿杰')
     await openSessBtn.waitFor({ state: 'visible', timeout: 10_000 })
+    if (process.env.CAPTURE_UI_DIR) {
+      await page.screenshot({ path: join(process.env.CAPTURE_UI_DIR, 'live-sidebar.png') })
+    }
     await openSessBtn.click()
     // After `uiWorkspace.openSession`, main panel switches away from `multiplayer-workspace-page` to conversation!
     await page.waitForFunction(

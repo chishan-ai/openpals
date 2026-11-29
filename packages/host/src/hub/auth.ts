@@ -85,19 +85,21 @@ export function mapActorRow(row: ActorRow): ActorView {
   }
 }
 
-/** Normalize an arbitrary display name into a valid unique room `Handle` (`^[a-z0-9][a-z0-9-]{1,31}$`). */
+/** Normalize an arbitrary display name into a valid unique room `Handle` (CJK or lowercase ASCII). */
 export function allocateUniqueHumanHandle(db: DatabaseSync, displayName: string, preferred?: Handle): Handle {
   if (preferred !== undefined) {
     const clash = db.prepare('SELECT actor_id FROM actors WHERE handle = ?').get(preferred)
     if (!clash) return preferred
   }
   let slug = displayName
+    .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/[^a-z0-9\u3400-\u9fff\uf900-\ufaff_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
   if (slug.length === 0) slug = 'member'
-  if (slug.length === 1) slug = `${slug}1`
-  if (slug.length > 26) slug = slug.slice(0, 26).replace(/-+$/g, '')
+  if (slug.length === 1 && !/[\u3400-\u9fff\uf900-\ufaff]/.test(slug)) slug = `${slug}1`
+  if (slug.length > 26) slug = slug.slice(0, 26).replace(/[-_]+$/g, '')
   if (!HandleSchema.safeParse(slug).success) slug = 'member'
 
   let candidate = slug

@@ -220,7 +220,10 @@ export function ChannelView(props: {
         }}
       >
         {agentHandles.length > 0 && props.online && (
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <span style={{ fontSize: '11px', color: 'var(--dsw-color-text-secondary)' }}>
+              {props.t('quickWakeLabel')}
+            </span>
             {agentHandles.map(ag => (
               <Pill key={ag.actorId} onClick={() => insertMention(ag.handle)}>
                 @{ag.handle}
