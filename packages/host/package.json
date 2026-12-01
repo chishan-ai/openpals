@@ -1,7 +1,7 @@
 {
-  "name": "@dsh-multiplayer/host",
-  "version": "0.0.1",
-  "description": "Host service, RoomHub, single-file hub-worker, RoomNode, and AgentBridge for dsh-multiplayer",
+  "name": "openpals-host",
+  "version": "0.1.0",
+  "description": "Host service, RoomHub, single-file hub-worker, RoomNode, and AgentBridge for OpenPals",
   "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",
@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@dsh-multiplayer/protocol": "workspace:*",
+    "openpals-protocol": "workspace:*",
     "ws": "^8.18.3"
   },
   "peerDependencies": {

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Checkbox, Input, Modal, SegmentedTabs, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { Handle, InviteMode, LocalRoomSummary, LocalWorkspaceSummary, NodeId, RoomId } from '@dsh-multiplayer/protocol'
+import type { Handle, InviteMode, LocalRoomSummary, LocalWorkspaceSummary, NodeId, RoomId } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import type { DialogState } from '../model.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
@@ -51,7 +51,15 @@ export function RoomDialogs(props: {
   }
 
   if (dialog.kind === 'host') {
-    return <HostRoomDialog onClose={props.onClose} onSubmit={props.onHostRoom} t={t} />
+    return (
+      <HostRoomDialog
+        initialMode={dialog.initialMode}
+        initialName={dialog.initialName}
+        onClose={props.onClose}
+        onSubmit={props.onHostRoom}
+        t={t}
+      />
+    )
   }
   if (dialog.kind === 'join') {
     return <JoinRoomDialog onClose={props.onClose} onSubmit={props.onJoinRoom} t={t} />
@@ -81,16 +89,18 @@ export function RoomDialogs(props: {
 }
 
 function HostRoomDialog(props: {
+  readonly initialMode?: InviteMode
+  readonly initialName?: string
   readonly onClose: () => void
   readonly onSubmit: (input: { name: string; mode: InviteMode; relayUrl?: string }) => Promise<unknown>
   readonly t: (k: MultiplayerLocaleKey) => string
 }) {
-  const [name, setName] = useState('')
-  const [mode, setMode] = useState<'direct' | 'relay'>('direct')
+  const [name, setName] = useState(props.initialName ?? '')
+  const [mode, setMode] = useState<InviteMode>(props.initialMode ?? 'direct')
   const [relayUrl, setRelayUrl] = useState('')
   const [busy, setBusy] = useState(false)
 
-  const canSubmit = name.trim().length > 0 && (mode === 'direct' || relayUrl.trim().length > 0) && !busy
+  const canSubmit = name.trim().length > 0 && (mode !== 'relay' || relayUrl.trim().length > 0) && !busy
 
   const handleConfirm = async () => {
     if (!canSubmit) return
@@ -117,7 +127,7 @@ function HostRoomDialog(props: {
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
           <Button variant="ghost" onClick={props.onClose}>{props.t('cancelBtn')}</Button>
           <Button variant="primary" data-testid="host-dialog-confirm" disabled={!canSubmit} onClick={() => void handleConfirm()}>
-            {props.t('hostRoomBtn')}
+            {busy && mode === 'tunnel' ? props.t('hostingTunnelBusyBtn') : props.t('hostRoomBtn')}
           </Button>
         </div>
       )}
@@ -142,21 +152,44 @@ function HostRoomDialog(props: {
             onChange={v => setMode(v)}
             items={[
               { value: 'direct', label: props.t('modeDirect'), id: 'tab-mode-direct', panelId: 'panel-mode-direct' },
+              { value: 'tunnel', label: props.t('modeTunnel'), id: 'tab-mode-tunnel', panelId: 'panel-mode-tunnel' },
               { value: 'relay', label: props.t('modeRelay'), id: 'tab-mode-relay', panelId: 'panel-mode-relay' },
             ]}
           />
         </div>
 
+        {mode === 'tunnel' && (
+          <div
+            data-testid="host-tunnel-hint"
+            style={{
+              padding: '10px 12px',
+              borderRadius: '8px',
+              background: 'var(--dsw-color-bg-secondary)',
+              border: '1px solid var(--dsw-color-border-subtle)',
+              color: 'var(--dsw-color-text-secondary)',
+              fontSize: '12px',
+              lineHeight: 1.5,
+            }}
+          >
+            {props.t('modeTunnelHint')}
+          </div>
+        )}
+
         {mode === 'relay' && (
-          <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
-            <span>{props.t('relayUrlLabel')}</span>
-            <Input
-              data-testid="host-relay-url-input"
-              value={relayUrl}
-              placeholder={props.t('relayUrlPlaceholder')}
-              onChange={e => setRelayUrl(e.target.value)}
-            />
-          </label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
+              <span>{props.t('relayUrlLabel')}</span>
+              <Input
+                data-testid="host-relay-url-input"
+                value={relayUrl}
+                placeholder={props.t('relayUrlPlaceholder')}
+                onChange={e => setRelayUrl(e.target.value)}
+              />
+            </label>
+            <div style={{ fontSize: '12px', color: 'var(--dsw-color-text-secondary)', lineHeight: 1.4 }}>
+              {props.t('modeRelayHint')}
+            </div>
+          </div>
         )}
       </div>
     </Modal>

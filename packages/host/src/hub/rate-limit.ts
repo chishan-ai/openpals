@@ -1,4 +1,4 @@
-import type { ActorId, NodeId } from '@dsh-multiplayer/protocol'
+import type { ActorId, NodeId } from 'openpals-protocol'
 
 export interface RateLimitConfig {
   /** Allowed commands per second per Node (default 20, L1 v6.3 §5.3). */

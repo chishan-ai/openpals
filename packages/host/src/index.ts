@@ -5,7 +5,7 @@ import z from '@deepseek-ai/schemastery'
 import type {
   LocalAgentBinding,
   LocalRoomSummary,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import { BrowserChannel } from './entry/browser-channel.js'
 import { mountRoomSlashCommand } from './entry/slash-command.js'
 import { RoomManager, type Observable } from './node/room-manager.js'
@@ -22,8 +22,10 @@ export * from './storage/local-files.js'
 export * from './storage/bindings.js'
 export * from './node/mirror-store.js'
 export * from './transport/ws-duplex.js'
+export * from './transport/proxy-agent.js'
 export * from './transport/direct-transport.js'
 export * from './transport/relay-transport.js'
+export * from './hub-worker/cloudflared-tunnel.js'
 export * from './hub-worker/supervisor.js'
 export * from './node/sync-session.js'
 export * from './node/room-node.js'
@@ -33,7 +35,7 @@ export * from './node/room-manager.js'
 export * from './entry/slash-command.js'
 export * from './entry/browser-channel.js'
 
-export const name = 'multiplayer-host'
+export const name = 'openpals-host'
 
 const HOST_INJECT = [
   'agents',
@@ -100,6 +102,7 @@ export class MultiplayerHostService extends Service {
       hostRoom: config.hostRoom,
       joinInvite: config.joinInvite,
       relayUrl: config.relayUrl,
+      tunnel: config.tunnel,
       coalesceWindowMs: config.coalesceWindowMs,
     })
     this.browserChannel = new BrowserChannel(this.manager)

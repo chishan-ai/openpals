@@ -1,5 +1,5 @@
 import { WebSocket, type RawData } from 'ws'
-import type { FrameDuplex } from '@dsh-multiplayer/protocol/node'
+import type { FrameDuplex } from 'openpals-protocol/node'
 
 const MAX_PRE_LISTENER_FRAMES = 128
 const utf8Encoder = new TextEncoder()

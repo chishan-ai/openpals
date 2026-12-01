@@ -22,7 +22,7 @@ import {
   type PushFrame,
   type RoomId,
   type SyncFrame,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import {
   computePublicKeyFingerprint,
   deriveRelayJoinToken,
@@ -31,9 +31,13 @@ import {
   sha256Hex,
   type HostedRoomSecurity,
   type NodeIdentity,
-} from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol/node'
 import { AgentBridge } from '../bridge/agent-bridge.js'
 import { RoomHub } from '../hub/room-hub.js'
+import {
+  CloudflaredQuickTunnelManager,
+  type TunnelProvider,
+} from '../hub-worker/cloudflared-tunnel.js'
 import { HubWorkerSupervisor } from '../hub-worker/supervisor.js'
 import { MirrorStore } from './mirror-store.js'
 import {
@@ -75,6 +79,8 @@ export interface RoomManagerOptions {
   readonly hostRoom?: string
   readonly joinInvite?: string
   readonly relayUrl?: string
+  readonly tunnel?: 'none' | 'cloudflared' | 'ssh'
+  readonly tunnelProvider?: TunnelProvider
   readonly coalesceWindowMs?: number
   readonly now?: () => number
   readonly transportFactory?: (mode: InviteMode) => Transport
@@ -133,6 +139,7 @@ export class RoomManager {
   private readonly ctx: Context
   private readonly defaultName: string
   private readonly supervisor: HubWorkerSupervisor
+  private readonly tunnelProvider: TunnelProvider
   private readonly transportFactory: (mode: InviteMode) => Transport
   private readonly activeRooms = new Map<RoomId, ActiveRoomBundle>()
   private readonly now: () => number
@@ -154,6 +161,11 @@ export class RoomManager {
       listenPort: opts.listenPort ?? 0,
       // Defer opening an inbound TCP port until a `direct`/`tunnel` room is hosted (unless explicit port > 0)
       lazyListen: !(opts.listenPort && opts.listenPort > 0),
+    })
+
+    this.tunnelProvider = opts.tunnelProvider ?? new CloudflaredQuickTunnelManager({
+      dataDir: this.dataDir,
+      logger: this.ctx.logger,
     })
 
     const directTransport = new DirectTransport()
@@ -233,7 +245,11 @@ export class RoomManager {
     }
 
     if (this.opts.hostRoom?.trim()) {
-      const mode: InviteMode = this.opts.relayUrl ? 'relay' : 'direct'
+      const mode: InviteMode = this.opts.relayUrl
+        ? 'relay'
+        : this.opts.tunnel === 'cloudflared'
+          ? 'tunnel'
+          : 'direct'
       await this.hostRoom({
         name: this.opts.hostRoom.trim(),
         mode,
@@ -343,8 +359,15 @@ export class RoomManager {
 
   async createInvite(roomId: RoomId, opts?: { maxUses?: number; ttlHours?: number }): Promise<string> {
     const bundle = this.requireHostedRoom(roomId)
-    const reg = this.registry.get(roomId)
+    let reg = this.registry.get(roomId)
     const mode = reg?.mode ?? 'direct'
+    if (mode === 'tunnel' && !this.tunnelProvider.currentEndpoint) {
+      const ep = await this.tunnelProvider.acquire(`http://${this.supervisor.authority}`)
+      if (reg) {
+        this.registry.update(roomId, { authority: ep.authority, tls: ep.tls })
+        reg = this.registry.get(roomId)
+      }
+    }
     const authority = mode === 'direct' ? this.supervisor.authority : reg?.authority
     if (!authority) {
       throw new Error(`Missing authority for hosted room ${roomId} (mode=${mode})`)
@@ -538,6 +561,7 @@ export class RoomManager {
     for (const roomId of [...this.activeRooms.keys()]) {
       this.teardownActiveRoom(roomId)
     }
+    await this.tunnelProvider.release()
     await this.supervisor.close()
     this.rooms.clearListeners()
     this.bindings.clearListeners()
@@ -583,8 +607,15 @@ export class RoomManager {
         const reg = this.registry.get(params.existingRoomId)
         const nextAuthority = params.mode === 'relay' && params.relayUrl
           ? new URL(params.relayUrl).host
-          : reg?.authority
-        if (reg && reg.mode === params.mode && (!nextAuthority || reg.authority === nextAuthority)) {
+          : params.mode === 'tunnel'
+            ? this.tunnelProvider.currentEndpoint?.authority
+            : reg?.authority
+        if (
+          reg
+          && reg.mode === params.mode
+          && (params.mode !== 'tunnel' || Boolean(this.tunnelProvider.currentEndpoint))
+          && (!nextAuthority || reg.authority === nextAuthority)
+        ) {
           return alreadyActive
         }
         this.teardownActiveRoom(params.existingRoomId)
@@ -633,6 +664,15 @@ export class RoomManager {
       const normalizedRelayUrl = `${wsProtocol}//${parsedRelay.host}${parsedRelay.pathname === '/' ? '' : parsedRelay.pathname}`
       const hostToken = existingSecrets?.relayHostToken ?? generateSecretToken()
       relayMeta = { url: normalizedRelayUrl, hostToken }
+    } else if (params.mode === 'tunnel') {
+      try {
+        const ep = await this.tunnelProvider.acquire(`http://${this.supervisor.authority}`)
+        authority = ep.authority
+        tls = ep.tls
+      } catch (err) {
+        hub.close()
+        throw err
+      }
     } else {
       authority = this.supervisor.authority
       tls = false
@@ -757,6 +797,12 @@ export class RoomManager {
     if (cur.kind === 'captain') {
       cur.coordinator.close()
       cur.hub.close()
+      const hasRemainingTunnelRoom = [...this.activeRooms.entries()].some(
+        ([id, b]) => b.kind === 'captain' && this.registry.get(id)?.mode === 'tunnel',
+      )
+      if (!hasRemainingTunnelRoom && !this.disposed) {
+        void this.tunnelProvider.release()
+      }
     } else {
       cur.mirror.close()
     }

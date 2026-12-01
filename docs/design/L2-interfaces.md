@@ -27,10 +27,10 @@
 
 | 包 | 目录 | 运行位置 | 内容 | 依赖 |
 | :--- | :--- | :--- | :--- | :--- |
-| `@dsh-multiplayer/protocol` | `packages/protocol` | Host、浏览器、中继 | 主入口（浏览器安全）：标识类型、帧类型、领域事件、Zod 校验、邀请串编解码。`/node` 子路径：握手、HKDF、AES-GCM、配对码（依赖 `node:crypto`，浏览器禁止导入） | 只依赖 `zod` |
-| `@dsh-multiplayer/host` | `packages/host` | DSH Host 进程 | RoomManager、RoomHub、hub-worker、RoomNode、AgentBridge、浏览器通道、`/room` 命令 | `protocol`、`ws`；DSH 包均为 `peerDependencies`；hub-worker 入口单独打成单文件 |
-| `@dsh-multiplayer/client-ui` | `packages/client-ui` | 浏览器 | 控制台界面，`dsh.client` 声明；Host 面只有空 `apply` | 构建期只内联 `protocol` 主入口（不含 `/node`）；React 等由 DSH 基座提供 |
-| `@dsh-multiplayer/relay` | `packages/relay` | 独立服务 | 无状态 E2EE 盲中继（支持 `npx @dsh-multiplayer/relay`） | `ws` |
+| `openpals-protocol` | `packages/protocol` | Host、浏览器、中继 | 主入口（浏览器安全）：标识类型、帧类型、领域事件、Zod 校验、邀请串编解码。`/node` 子路径：握手、HKDF、AES-GCM、配对码（依赖 `node:crypto`，浏览器禁止导入） | 只依赖 `zod` |
+| `openpals-host` | `packages/host` | DSH Host 进程 | RoomManager、RoomHub、hub-worker、RoomNode、AgentBridge、浏览器通道、`/room` 命令 | `protocol`、`ws`；DSH 包均为 `peerDependencies`；hub-worker 入口单独打成单文件 |
+| `openpals-client-ui` | `packages/client-ui` | 浏览器 | 控制台界面，`dsh.client` 声明；Host 面只有空 `apply` | 构建期只内联 `protocol` 主入口（不含 `/node`）；React 等由 DSH 基座提供 |
+| `openpals-relay` | `packages/relay` | 独立服务 | 无状态 E2EE 盲中继（支持 `npx openpals-relay`） | `ws` |
 | `dsh-multiplayer` | `packages/bundle` | 安装入口 + 终端启动器 | `cordis.patch.yml`、`engines.dsh`、`bin/cli.js`（`npx dsh-multiplayer host / join`） | `host`、`client-ui` |
 
 > [!NOTE]
@@ -41,13 +41,13 @@
 ```yaml
 - insert:
     - id: multiplayer-host
-      name: '@dsh-multiplayer/host'
+      name: 'openpals-host'
       config:
         hostRoom: !!js process.env.DSH_ROOM_HOST
         joinInvite: !!js process.env.DSH_ROOM_JOIN
         relayUrl: !!js process.env.DSH_ROOM_RELAY
     - id: multiplayer-ui
-      name: '@dsh-multiplayer/client-ui'
+      name: 'openpals-client-ui'
 ```
 
 `!!js` 只允许出现在插件 `config` 下（DSH 根目录 `AGENTS.md` 的规定）。`client-ui` 必须是一个 Loader 行：DSH 只扫描 Loader 行里声明了 `dsh.client` 的包来注入浏览器（核实：`ui-schedule` 的 Host 面就是空 `apply()`）。
@@ -616,7 +616,7 @@ You are a member of a multiplayer room shared by several people, each running th
 
 ### 4.1 插件依赖与挂载点
 
-浏览器入口（`@dsh-multiplayer/client-ui/client`）声明的服务依赖：
+浏览器入口（`openpals-client-ui/client`）声明的服务依赖：
 
 ```ts
 export const inject = ['slots', 'locale', 'connection', 'layout', 'sidebarRightTabs', 'sidebarRight']
@@ -629,7 +629,7 @@ export const inject = ['slots', 'locale', 'connection', 'layout', 'sidebarRightT
 | `sidebar.panellist`（`id: 'multiplayer'`） | 左侧导航入口图标，标签“团队房间 / Rooms” | `ui-schedule` 的 `TaskManagerIcon` |
 | `sidebar.panellist.trailing`（`id: 'multiplayer'`） | 所有房间未读 `@` 总数角标（纯展示，不含可交互控件） | `ui-sidebar` README |
 | `main`（`key: 'multiplayer'`） | 全屏工作台 `RoomWorkspacePage` | `ui-schedule` 的 `TaskManagerPage` |
-| `ctx.sidebarRightTabs` + `sidebar.right.pane.tab` / `.title`（`id: '@dsh-multiplayer/client-ui/room-thread'`, `kind: 'room-thread'`） | 编码会话右侧的房间 Thread 标签页（P2） | `ui-sidebar-documentpreview` |
+| `ctx.sidebarRightTabs` + `sidebar.right.pane.tab` / `.title`（`id: 'openpals-client-ui/room-thread'`, `kind: 'room-thread'`） | 编码会话右侧的房间 Thread 标签页（P2） | `ui-sidebar-documentpreview` |
 | `conversation.session.header.utilities`（P2） | 房间专用 Session 头部的“打开房间”按钮 | `ui-schedule` 的 `ScheduleCatalogAction` |
 
 所有界面文字通过 `ctx.locale.register('multiplayer', { zh, en })` 提供，英文用句首大写（DSH 规定）；组件只用 `@deepseek-ai/dsh-client-ui-primitives` 与 `--dsw-*` 主题变量，不引入第三方组件库或手写 `useSyncExternalStore`。
@@ -709,7 +709,7 @@ P0 全部通过后进入 P1，按以下顺序实现，每一步都能单独测�
 2. `RoomHub` + SQLite：指令执行、授权、任务状态机、唤醒收件箱（纯单元测试，不需要网络）。
 3. hub-worker + 直连传输 + 同步状态机：两个本机进程互连。
 4. `AgentBridge` 与房间工具：一个人带两个 Agent 跑通。
-5. 中继：`@dsh-multiplayer/relay` + 中继传输。
+5. 中继：`openpals-relay` + 中继传输。
 6. 控制台界面。
 7. 两台不同网络电脑的端到端验收（L0 P1 验收场景）。
 

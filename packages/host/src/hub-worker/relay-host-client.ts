@@ -5,8 +5,9 @@ import {
   decodeRelayDataFrame,
   encodeRelayDataFrame,
   type RoomId,
-} from '@dsh-multiplayer/protocol'
-import type { FrameDuplex } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import type { FrameDuplex } from 'openpals-protocol/node'
+import { resolveWebSocketProxyAgent } from '../transport/proxy-agent.js'
 
 const MAX_EARLY_VIRTUAL_QUEUE = 512
 
@@ -111,7 +112,7 @@ export interface RelayRoomHostConfig {
 }
 
 /**
- * Persistent outbound `hub-worker` -> `@dsh-multiplayer/relay` host connection for one room (L1 §4.1 & §4.3):
+ * Persistent outbound `hub-worker` -> `openpals-relay` host connection for one room (L1 §4.1 & §4.3):
  * - Automatically reconnects & rebinds with `hostToken`, `joinTokenHash`, and `doorTokenHash`.
  * - Multiplexes N virtual `FrameDuplex` streams by `connId`.
  * - Pushes live `host_update_tokens` and `host_kick_conn` frames immediately.
@@ -220,7 +221,9 @@ export class RelayRoomHostClient {
       }
       let settled = false
       let lastPongMs = Date.now()
+      const agent = resolveWebSocketProxyAgent(this.url)
       const ws = new WebSocket(this.url, {
+        ...(agent ? { agent } : {}),
         maxPayload: MAX_WIRE_FRAME_BYTES + 4096,
         handshakeTimeout: 8_000,
       })

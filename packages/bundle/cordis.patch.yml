@@ -1,10 +1,11 @@
 - insert:
-    - id: multiplayer-host
-      name: '@dsh-multiplayer/host'
+    - id: openpals-host
+      name: 'openpals-host'
       config:
         hostRoom: !!js process.env.DSH_ROOM_HOST
         joinInvite: !!js process.env.DSH_ROOM_JOIN
         relayUrl: !!js process.env.DSH_ROOM_RELAY
+        tunnel: !!js process.env.DSH_ROOM_TUNNEL || 'none'
         displayName: !!js process.env.DSH_ROOM_DISPLAY_NAME
-    - id: multiplayer-ui
-      name: '@dsh-multiplayer/client-ui'
+    - id: openpals-ui
+      name: 'openpals-client-ui'

@@ -21,7 +21,7 @@ import {
   type Handle,
   type RoomId,
   type ThreadId,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   AgentBindingsStore,

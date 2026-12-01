@@ -14,8 +14,8 @@ import {
   type Handle,
   type NodeId,
   type TaskView,
-} from '@dsh-multiplayer/protocol'
-import { generateNodeIdentity } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { generateNodeIdentity } from 'openpals-protocol/node'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RoomHub, projectTaskForModel } from '../packages/host/src/index.js'
 

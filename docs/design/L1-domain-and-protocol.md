@@ -364,7 +364,7 @@ sequenceDiagram
 - **防洪泛**：hub-worker 按来源对握手限速；中继模式先过 4.3 的准入令牌。
 - **踢人**：吊销节点、作废未用票据；可选轮换 PSK 并重发邀请。老成员靠身份重连，不受影响。
 
-### 4.3 中继协议（`@dsh-multiplayer/relay`）
+### 4.3 中继协议（`openpals-relay`）
 
 控制帧用 JSON 文本帧，数据帧用二进制帧 `[connId: uint32 大端][密文]`。
 
@@ -758,13 +758,13 @@ Room teammate @a1-fe (member_agent of @alice) sent a message in #api, thread th_
 
 依据 [platform.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/web/src/platform.ts#L8-L15)、[tsdown.client.ts](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/tsdown.client.ts#L1148) 与 [packages/client/AGENTS.md](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/AGENTS.md#L81-L86)：
 
-1. **外部化宿主共享模块基座（`PLATFORM_MODULES`）**：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-dockkit`。`@dsh-multiplayer/protocol` 在构建期直接内联进 `lib/client.js`。
+1. **外部化宿主共享模块基座（`PLATFORM_MODULES`）**：`react`、`react/jsx-runtime`、`react-dom`、`react-dom/client`、`@deepseek-ai/cordis`、`zod`、`@tanstack/react-virtual`、`@deepseek-ai/dsh-client-store`、`@deepseek-ai/dsh-client-ui-slots`、`@deepseek-ai/dsh-client-ui-primitives`、`@deepseek-ai/dsh-client-ui-dockkit`。`openpals-protocol` 在构建期直接内联进 `lib/client.js`。
 2. **`package.json` 声明规范**：必须提供 `./client` 导出（`exports["./client"] = "./lib/client.js"`），设置 `"dsh": { "client": { "platform": "web", "inject": ["@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-workspace", "@deepseek-ai/dsh-client-ui-primitives"] } }`。不声明 `dsh.client.external`（DSH 规定功能插件只用 `import type` 引用其他客户端插件，运行期通过 Cordis 服务与 `ctx.slots.inject` 交互）。
 3. **产物格式**：
 
    ```js
    window.__ModuleLoader__.load({
-     id: "@dsh-multiplayer/client-ui",
+     id: "openpals-client-ui",
      factory: (require) => {
        var module = { exports: {} }; var exports = module.exports;
        /* tsdown 编译出的 CJS 代码 */

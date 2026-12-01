@@ -33,7 +33,7 @@
 | **Agent 形态与治理** | 成员私有 Agent（每人可挂多个、按 `(roomId, actorId)` 独立预留并惰性建专用 Session、`workspace-write` + `ask`、`writeScopes` `realpath` 拦截、本机每日 Token 预算暂停、`hop <= 6` 防环） | 队长 Hub 常驻公共 Agent（`executeResident`、`read-only` + `never`、`rooms/<roomId>/workspace/`、Hub 侧每日预算落库） | `compat.ts` 已在 P0 验证好 `lockResidentPermissions` 与 `restrictResidentTools`，`RoomHub` 在 M2 先对网络端 `resident_agent` 指令返回 `FORBIDDEN` |
 | **模型侧房间工具** | **7 个核心工具**：`room_list_members`、`room_read_messages`、`room_send_message`、`room_task_create`、`room_task_list`、`room_task_get`、`room_task_update`（复用 DSH 原生 `wait_agent`） | **2 个共享记忆工具**：`room_memory_read`、`room_memory_write`（含 `pinned_in_prompt` 唤醒摘要注入） | P1 `room:policy` 提示词与工具注册表只暴露 7 个已实现工具，不向模型暴露未实现桩工具 |
 | **控制台界面** | 左侧导航入口 + 总未读 `@` 角标；全屏工作台：`RoomRail`、`EmptyState`、`RoomSidebar`、`RoomHeader`、`ChannelView`（含 `@` 补全与活动态条）、`ThreadPane`、`TaskBoard`、`MemberPanel`；5 个对话框（开房、加入、邀请、6 位配对码、绑定 Agent） | `MemoryPanel`（房间共享记忆编辑面板）；编码会话右侧伴随标签页 `RoomThreadTab`；专用会话头部“打开房间”快捷按钮 | P1 `client-ui` 的必选 `inject` 为 `['slots', 'locale', 'connection']`，`uiWorkspace`（打开会话）用 `ctx.inject` 可选接入；P2.4 再接入 `sidebarRightTabs` / `sidebarRight` |
-| **命令行与启动入口** | `/room host \| join \| invite \| open` 斜杠命令（`recordInput: false`）；`npx dsh-multiplayer host / join` 自动检测并注册插件后拉起 `dsh`；`npx @dsh-multiplayer/relay` 独立启动中继 | CLI 增加 `--tunnel cloudflared \| ssh` 参数透传 | — |
+| **命令行与启动入口** | `/room host \| join \| invite \| open` 斜杠命令（`recordInput: false`）；`npx dsh-multiplayer host / join` 自动检测并注册插件后拉起 `dsh`；`npx openpals-relay` 独立启动中继 | CLI 增加 `--tunnel cloudflared \| ssh` 参数透传 | — |
 
 ---
 
@@ -86,7 +86,7 @@ flowchart LR
 
 ---
 
-### M1：`@dsh-multiplayer/protocol` 完整协议、邀请串与双端加密握手（`feat/p1-m1-protocol`）
+### M1：`openpals-protocol` 完整协议、邀请串与双端加密握手（`feat/p1-m1-protocol`）
 
 - **前置依赖**：M0
 - **对应设计**：L1 §1.2–§1.3、§4.2–§4.3、§5.2–§5.5；L2 §1.1、§2.5
@@ -183,7 +183,7 @@ flowchart LR
 
 ---
 
-### M5a / M5b：`@dsh-multiplayer/relay` 无状态 E2EE 盲中继与中继传输适配（`feat/p1-m5a-relay-server` → `feat/p1-m5b-relay-transport`）
+### M5a / M5b：`openpals-relay` 无状态 E2EE 盲中继与中继传输适配（`feat/p1-m5a-relay-server` → `feat/p1-m5b-relay-transport`）
 
 - **前置依赖**：M5a 只依赖 M1，可与 M2–M4 并行开发；M5b 依赖 M4（踢人时推送新门令牌需要 `RoomManager` 与在线 `RoomNode`）和 M5a
 - **拆分**：下文 `packages/relay` 部分属于 M5a，独立单测覆盖令牌准入、帧转发、限流与 `HOST_OFFLINE`；`packages/host` 部分与双实例联调测试属于 M5b
@@ -199,7 +199,7 @@ flowchart LR
     - 踢人换锁闭环：`RoomManager.kickNode` 先通过在线加密通道向未吊销老成员推送 `ephemeral: door_token.rotated` 更新其本地 `relayDoorToken`，再下发 `host_update_tokens` + `host_kick_conn` 到中继与 `hub-worker`
 - **准出标准（DoD）**：
   - **盲中继安全与双实例联调测试（`tests/blind-relay.spec.ts`）**：
-    1. 队长与成员均**不监听任何入站端口**，双双出站连接本地启动的 `@dsh-multiplayer/relay` 完成 `join` 配对、消息同步、Agent 跨机唤醒；
+    1. 队长与成员均**不监听任何入站端口**，双双出站连接本地启动的 `openpals-relay` 完成 `join` 配对、消息同步、Agent 跨机唤醒；
     2. 抓包/拦截中继收发帧断言：中继侧看到的二进制负载全部为高熵 AES-GCM 密文，控制帧不含 `#psk` 原文或明文业务字段；
     3. **轮换 PSK 不影响老成员**：队长执行 `revokeInvites({ rotatePsk: true })`，持旧邀请串的新人被中继层直接拒之门外，已入房老成员断线后凭 `relayDoorToken` 照常重连；
     4. **踢人换门锁验证**：队长踢出成员 C，在线成员 B 自动收到新 `relayDoorToken`，被踢成员 C 持旧 `relayDoorToken` 在中继准入层即被拒绝（无法触达队长 `hub-worker`）；

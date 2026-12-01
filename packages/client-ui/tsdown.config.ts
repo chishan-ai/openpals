@@ -1,6 +1,6 @@
 import { defineConfig } from 'tsdown'
 
-const PACKAGE_ID = '@dsh-multiplayer/client-ui'
+const PACKAGE_ID = 'openpals-client-ui'
 
 const PLATFORM_MODULES = [
   'react',
@@ -37,7 +37,7 @@ export default defineConfig([
     dts: false,
     clean: false,
     deps: {
-      alwaysBundle: ['@dsh-multiplayer/protocol'],
+      alwaysBundle: ['openpals-protocol'],
       neverBundle: PLATFORM_MODULES,
     },
     outputOptions: {

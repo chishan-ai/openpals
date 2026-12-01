@@ -1,13 +1,13 @@
 {
-  "name": "@dsh-multiplayer/relay",
-  "version": "0.0.1",
-  "description": "Stateless E2EE blind ciphertext relay for dsh-multiplayer",
+  "name": "openpals-relay",
+  "version": "0.1.0",
+  "description": "Stateless E2EE blind ciphertext relay for OpenPals",
   "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/index.d.ts",
   "bin": {
-    "dsh-multiplayer-relay": "./bin/relay.js"
+    "openpals-relay": "./bin/relay.js"
   },
   "exports": {
     ".": {

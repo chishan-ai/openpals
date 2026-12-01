@@ -1,5 +1,5 @@
 import { Button, Pill, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { LocalRoomSummary } from '@dsh-multiplayer/protocol'
+import type { LocalRoomSummary } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import type { InspectorTab } from '../model.js'
 import { connectionToDotState } from './RoomRail.js'

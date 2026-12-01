@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { networkInterfaces } from 'node:os'
 import { Worker } from 'node:worker_threads'
-import type { AuthDecision, HubToPeerFrame, RoomId } from '@dsh-multiplayer/protocol'
-import type { HostedRoomSecurity } from '@dsh-multiplayer/protocol/node'
+import type { AuthDecision, HubToPeerFrame, RoomId } from 'openpals-protocol'
+import type { HostedRoomSecurity } from 'openpals-protocol/node'
 import type { HubWorkerInitData, MainToWorker, WorkerToMain } from './worker-entry.js'
 
 /**
@@ -12,9 +12,12 @@ import type { HubWorkerInitData, MainToWorker, WorkerToMain } from './worker-ent
  */
 export function resolveDefaultListenHost(): string {
   const nets = networkInterfaces()
-  for (const entries of Object.values(nets)) {
+  for (const [ifName, entries] of Object.entries(nets)) {
+    // Skip virtual TUN/VPN interfaces (e.g. Surge/Clash Fake-IP 198.18.0.0/15 on utun*)
+    if (/^(utun|tun|tap)\d*/i.test(ifName)) continue
     for (const info of entries ?? []) {
       if (info.family === 'IPv4' && !info.internal && info.address !== '0.0.0.0') {
+        if (info.address.startsWith('198.18.') || info.address.startsWith('198.19.')) continue
         return info.address
       }
     }

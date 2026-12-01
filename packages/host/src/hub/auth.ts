@@ -13,8 +13,8 @@ import {
   type NodeRole,
   type NodeStatus,
   type NodeView,
-} from '@dsh-multiplayer/protocol'
-import { generateSecretToken, type VerifiedAuthRequest } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { generateSecretToken, type VerifiedAuthRequest } from 'openpals-protocol/node'
 
 export const MAX_PENDING_PAIRINGS = 5
 export const PAIRING_TTL_MS = 180_000

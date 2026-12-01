@@ -61,7 +61,7 @@ L1 规定 `messages.seq` 唯一且等于本次写入的 `event_log.seq`，但有
 
 L2 v2 1.1 写“`client-ui` 构建期内联 `protocol`”，而 `protocol` 同时包含握手、HKDF、AES-GCM 这些依赖 `node:crypto` 的代码。浏览器端只需要帧类型和 Zod 校验。
 
-**修正**：`protocol` 主入口只放浏览器安全的内容（标识、帧类型、Zod 校验、邀请串编解码）；加密原语放 `@dsh-multiplayer/protocol/node` 子路径，浏览器禁止导入。
+**修正**：`protocol` 主入口只放浏览器安全的内容（标识、帧类型、Zod 校验、邀请串编解码）；加密原语放 `openpals-protocol/node` 子路径，浏览器禁止导入。
 
 ---
 

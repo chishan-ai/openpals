@@ -21,7 +21,7 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
-import type { Handle } from '@dsh-multiplayer/protocol'
+import type { Handle } from 'openpals-protocol'
 import {
   buildChildLaunchSpec,
   isPluginMountedInConfigDump,
@@ -272,7 +272,7 @@ describe('M6b TaskBoard/MemberPanel/BindAgent Model Actions & Bundle CLI (T1/T2)
     await waitFor(() => alice.model.current.bindings.length === 0)
   })
 
-  it('parses dsh-multiplayer CLI flags, reads hidden stdin invite, and redacts #psk from all log banners', async () => {
+  it('parses openpals CLI flags, reads hidden stdin invite, and redacts #psk from all log banners', async () => {
     const hostCmd = parseBundleCliArgs(['host', '--name', 'Sprint-7', '--relay', 'wss://relay.example.com', '--no-open'])
     expect(hostCmd).toEqual({
       mode: 'host',
@@ -286,7 +286,7 @@ describe('M6b TaskBoard/MemberPanel/BindAgent Model Actions & Bundle CLI (T1/T2)
     expect(hostSpec.env['DSH_ROOM_HOST']).toBe('Sprint-7')
     expect(hostSpec.env['DSH_ROOM_RELAY']).toBe('wss://relay.example.com')
 
-    // Read invite from stream (simulating hidden stdin when `dsh-multiplayer join` has no positional invite)
+    // Read invite from stream (simulating hidden stdin when `openpals join` has no positional invite)
     const fakeStdin = new PassThrough()
     const secretInvite = 'dshm://127.0.0.1:8787/room_abc123?m=relay&t=tk_1234&h=0011223344556677#SUPER_SECRET_PSK_32BYTES_VALUE_XYZ'
     const readPromise = readSecretInviteLine(fakeStdin)
@@ -301,7 +301,7 @@ describe('M6b TaskBoard/MemberPanel/BindAgent Model Actions & Bundle CLI (T1/T2)
     expect(joinSpec.safeBanner).toContain('#[REDACTED]')
     expect(stripInviteFragmentForLog(`Failed joining ${secretInvite}`)).not.toContain('SUPER_SECRET_PSK_32BYTES_VALUE_XYZ')
 
-    expect(isPluginMountedInConfigDump('plugins:\n  - name: "@dsh-multiplayer/host"')).toBe(true)
+    expect(isPluginMountedInConfigDump('plugins:\n  - name: "openpals-host"')).toBe(true)
     expect(isPluginMountedInConfigDump('plugins: []')).toBe(false)
   })
 })

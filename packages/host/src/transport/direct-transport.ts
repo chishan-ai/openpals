@@ -4,8 +4,9 @@ import {
   resolveInviteWebSocketUrl,
   type InviteMode,
   type RoomId,
-} from '@dsh-multiplayer/protocol'
-import type { FrameDuplex } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import type { FrameDuplex } from 'openpals-protocol/node'
+import { resolveWebSocketProxyAgent } from './proxy-agent.js'
 import { WebSocketFrameDuplex } from './ws-duplex.js'
 
 export interface ConnectEndpoint {
@@ -44,9 +45,11 @@ export class DirectTransport implements Transport {
     }
 
     const url = resolveInviteWebSocketUrl(target)
+    const agent = resolveWebSocketProxyAgent(url)
     return await new Promise<FrameDuplex>((resolve, reject) => {
       let settled = false
       const ws = new WebSocket(url, {
+        ...(agent ? { agent } : {}),
         maxPayload: MAX_WIRE_FRAME_BYTES + 4096,
         handshakeTimeout: this.connectTimeoutMs,
       })

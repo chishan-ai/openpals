@@ -3,6 +3,7 @@ import type { MultiplayerLocaleKey } from '../i18n.js'
 
 export function EmptyState(props: {
   readonly onOpenHost: () => void
+  readonly onOpenQuickTunnelHost?: () => void
   readonly onOpenJoin: () => void
   readonly t: (k: MultiplayerLocaleKey) => string
 }) {
@@ -29,10 +30,15 @@ export function EmptyState(props: {
         </p>
       </div>
 
-      <div style={{ display: 'flex', gap: '12px', marginTop: '4px' }}>
+      <div style={{ display: 'flex', gap: '12px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
         <Button variant="primary" data-testid="empty-host-btn" onClick={props.onOpenHost}>
           {props.t('hostRoomBtn')}
         </Button>
+        {props.onOpenQuickTunnelHost && (
+          <Button variant="outline" data-testid="empty-quick-tunnel-btn" onClick={props.onOpenQuickTunnelHost}>
+            {props.t('quickTunnelHostBtn')}
+          </Button>
+        )}
         <Button variant="outline" data-testid="empty-join-btn" onClick={props.onOpenJoin}>
           {props.t('joinRoomBtn')}
         </Button>
@@ -41,12 +47,15 @@ export function EmptyState(props: {
       <code
         style={{
           marginTop: '8px',
+          maxWidth: '520px',
           padding: '6px 12px',
           borderRadius: '8px',
           background: 'var(--dsw-color-bg-secondary)',
           border: '1px solid var(--dsw-color-border-subtle)',
           color: 'var(--dsw-color-text-tertiary, var(--dsw-color-text-secondary))',
           fontSize: '12px',
+          whiteSpace: 'normal',
+          lineHeight: 1.5,
         }}
       >
         {props.t('emptyCliHint')}

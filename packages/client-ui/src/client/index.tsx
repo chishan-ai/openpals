@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId } from '@dsh-multiplayer/protocol'
+import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId } from 'openpals-protocol'
 import { ChannelView } from './components/ChannelView.js'
 import { EmptyState } from './components/EmptyState.js'
 import { MemberPanel } from './components/MemberPanel.js'
@@ -142,6 +142,12 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
         {!activeSummary || !activeRoom ? (
           <EmptyState
             onOpenHost={() => model.openDialog({ kind: 'host' })}
+            onOpenQuickTunnelHost={() =>
+              model.openDialog({
+                kind: 'host',
+                initialMode: 'tunnel',
+                initialName: t('defaultQuickRoomName'),
+              })}
             onOpenJoin={() => model.openDialog({ kind: 'join' })}
             t={t}
           />

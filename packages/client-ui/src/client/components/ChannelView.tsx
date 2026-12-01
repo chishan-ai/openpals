@@ -8,7 +8,7 @@ import type {
   MessageView,
   ThreadId,
   ThreadView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 
 function activityText(act: AgentActivityState, t: (k: MultiplayerLocaleKey) => string): string {

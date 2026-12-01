@@ -10,12 +10,12 @@ import {
   type PushFrame,
   type SyncFrame,
   type WakeView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import {
   computePublicKeyFingerprint,
   generatePsk,
   type NodeIdentity,
-} from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol/node'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   CaptainRoomNode,

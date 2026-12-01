@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActorView, MessageView, ThreadStatus, ThreadView } from '@dsh-multiplayer/protocol'
+import type { ActorView, MessageView, ThreadStatus, ThreadView } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 
 export function ThreadPane(props: {

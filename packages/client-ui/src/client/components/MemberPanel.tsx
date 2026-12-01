@@ -1,5 +1,5 @@
 import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActorView, AgentActivityState, NodeId, NodeView } from '@dsh-multiplayer/protocol'
+import type { ActorView, AgentActivityState, NodeId, NodeView } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 
 export function MemberPanel(props: {

@@ -10,14 +10,15 @@ import {
 } from '../lib/index.js'
 
 const HELP_TEXT = `Usage:
-  dsh-multiplayer host [--name <room>] [--relay <url>] [--profile <name>] [--port <port>] [--no-open]
-  dsh-multiplayer join [invite] [--profile <name>] [--port <port>] [--no-open]
+  openpals host [--name <room>] [--tunnel] [--relay <url>] [--profile <name>] [--port <port>] [--no-open]
+  openpals join [invite] [--profile <name>] [--port <port>] [--no-open]
 
 Notes:
-  - Running "dsh-multiplayer join" without [invite] reads the dshm://...#<psk> URI
+  - Pass "--tunnel" to automatically establish a free zero-config Cloudflare cross-NAT tunnel.
+  - Running "openpals join" without [invite] reads the dshm://...#<psk> URI
     from stdin with terminal echo hidden so #psk stays out of shell history and ps.
   - On first run for --profile <name> (default: "mp"), automatically initializes the
-    profile from "web" and installs the dsh-multiplayer plugin bundle if missing.
+    profile from "web" and installs the OpenPals plugin bundle if missing.
 `
 
 const bundleDir = resolve(import.meta.dirname, '..')
@@ -53,7 +54,7 @@ function ensureProfileAndPlugin(profile, env) {
       { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] },
     )
     if (addRes.error || addRes.status !== 0) {
-      throw new Error(`Failed mounting dsh-multiplayer on profile "${profile}": ${addRes.error?.message ?? (addRes.stderr || addRes.stdout)}`)
+      throw new Error(`Failed mounting openpals on profile "${profile}": ${addRes.error?.message ?? (addRes.stderr || addRes.stdout)}`)
     }
   }
 }
@@ -75,6 +76,7 @@ async function main() {
   const setupEnv = { ...spec.env }
   delete setupEnv['DSH_ROOM_HOST']
   delete setupEnv['DSH_ROOM_JOIN']
+  delete setupEnv['DSH_ROOM_TUNNEL']
   ensureProfileAndPlugin(cmd.profile, setupEnv)
   process.stdout.write(`${spec.safeBanner}\n`)
 
@@ -87,6 +89,6 @@ async function main() {
 
 main().catch((err) => {
   const raw = err instanceof Error ? err.message : String(err)
-  process.stderr.write(`[dsh-multiplayer] error: ${stripInviteFragmentForLog(raw)}\n`)
+  process.stderr.write(`[openpals] error: ${stripInviteFragmentForLog(raw)}\n`)
   process.exit(1)
 })

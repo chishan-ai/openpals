@@ -28,7 +28,7 @@
 3. **为什么「队长内嵌 Hub + 可选 E2EE 盲中继（Blind Relay）」是神仙组合？**
    * 注意它和 `Raft.build` 重后端的本质区别：`Raft` 的服务器要跑 **Postgres + Redis + RisingWave** 存所有业务数据；
    * 而 **Blind Relay（盲中继）完全无状态、无数据库（代码仅约 120 行）**！所有 SQLite 数据、任务状态机、常驻公共 Agent 全都在队长本机内存和硬盘里。
-   * 当异地需要穿透时，队长本机的 `RoomHub` 主动向 Relay 发起一条**出站** WebSocket 注册房间通道，队员也向 Relay 发起**出站** WebSocket。双方用邀请链接 `#fragment` 里的对称密钥（**`#` 后的内容按 HTTP 规范永远不会发给中继服务器**）做端到端 AES-256-GCM 加密。既实现了 **100% 穿透率 + 零二进制安装**，又保证了中继节点零隐私泄露风险，团队还能随时一行 `npx @dsh-multiplayer/relay` 私部署自己的中继！
+   * 当异地需要穿透时，队长本机的 `RoomHub` 主动向 Relay 发起一条**出站** WebSocket 注册房间通道，队员也向 Relay 发起**出站** WebSocket。双方用邀请链接 `#fragment` 里的对称密钥（**`#` 后的内容按 HTTP 规范永远不会发给中继服务器**）做端到端 AES-256-GCM 加密。既实现了 **100% 穿透率 + 零二进制安装**，又保证了中继节点零隐私泄露风险，团队还能随时一行 `npx openpals-relay` 私部署自己的中继！
 
 ---
 
@@ -50,4 +50,4 @@ flowchart LR
    * 同时在协议握手中**直接预留好 `E2EE 密钥派生` 与 `25 秒保活心跳`**。
 2. **MVP 第二步（各仅需 ~100 行胶水代码，作为可插拔 Adapter）**：
    * 加上 **`--tunnel` 子进程适配器**（自动检测系统有 `cloudflared` 就优先用，否则可回退系统 `ssh` 隧道并解析出公网 URL 拼入邀请码）；
-   * 提供极简开源包 **`@dsh-multiplayer/relay`**（约 120 行无状态 WS 盲转发器，既可部署在任意国内 1C1G 云主机，也可一键部署到 Cloudflare Workers Durable Objects），让 `--relay` 彻底兜底一切复杂异地网络！
+   * 提供极简开源包 **`openpals-relay`**（约 120 行无状态 WS 盲转发器，既可部署在任意国内 1C1G 云主机，也可一键部署到 Cloudflare Workers Durable Objects），让 `--relay` 彻底兜底一切复杂异地网络！

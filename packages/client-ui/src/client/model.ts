@@ -36,11 +36,11 @@ import {
   type ThreadId,
   type ThreadStatus,
   type ThreadView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 
 export type DialogState =
   | null
-  | { readonly kind: 'host' }
+  | { readonly kind: 'host'; readonly initialMode?: InviteMode; readonly initialName?: string }
   | { readonly kind: 'join' }
   | { readonly kind: 'invite'; readonly roomId: RoomId; readonly latestInvite?: string }
   | { readonly kind: 'pairing'; readonly roomId: RoomId }
@@ -356,29 +356,38 @@ export class ClientRoomModel {
   // ---------------------------------------------------------------------------
 
   async hostRoom(input: { name: string; mode: InviteMode; relayUrl?: string }): Promise<{ roomId: RoomId; invite: string }> {
-    const res = await this.callRegistry<{ roomId: RoomId; invite: string }>({
-      kind: 'registry.host_open',
-      name: input.name,
-      mode: input.mode,
-      ...(input.relayUrl ? { relayUrl: input.relayUrl } : {}),
-    })
+    const res = await this.callRegistry<{ roomId: RoomId; invite: string }>(
+      {
+        kind: 'registry.host_open',
+        name: input.name,
+        mode: input.mode,
+        ...(input.relayUrl ? { relayUrl: input.relayUrl } : {}),
+      },
+      input.mode === 'tunnel' ? 90_000 : 12_000,
+    )
     this.selectRoom(res.roomId)
     this.openDialog({ kind: 'invite', roomId: res.roomId, latestInvite: res.invite })
     return res
   }
 
   async resumeHostingRoom(summary: LocalRoomSummary): Promise<void> {
-    const res = await this.callRegistry<{ roomId: RoomId; invite: string }>({
-      kind: 'registry.host_open',
-      name: summary.roomName,
-      mode: summary.mode,
-    })
+    const res = await this.callRegistry<{ roomId: RoomId; invite: string }>(
+      {
+        kind: 'registry.host_open',
+        name: summary.roomName,
+        mode: summary.mode,
+      },
+      summary.mode === 'tunnel' ? 90_000 : 12_000,
+    )
     this.stagingParts = []
     this.update({
       activeRoomId: res.roomId,
       lastError: null,
     })
     this.sendRaw({ kind: 'room.set_active', roomId: res.roomId })
+    if (summary.mode === 'tunnel') {
+      this.openDialog({ kind: 'invite', roomId: res.roomId, latestInvite: res.invite })
+    }
   }
 
   async joinRoom(input: { inviteUri: string; displayName?: string }): Promise<{ roomId: RoomId }> {
@@ -932,6 +941,7 @@ export class ClientRoomModel {
 
   private async callRegistry<T = unknown>(
     payload: { readonly kind: BrowserUpstreamFrame['kind']; readonly [key: string]: unknown },
+    timeoutMs = 12_000,
   ): Promise<T> {
     const reqId = `reg_${mintUuidV7Hex()}`
     return await new Promise<T>((resolve, reject) => {
@@ -946,7 +956,7 @@ export class ClientRoomModel {
         const err = new Error(`Registry request ${payload.kind} timed out`)
         this.update({ lastError: err.message })
         reject(err)
-      }, 12_000)
+      }, timeoutMs)
       this.pendingRpcs.set(reqId, {
         resolve: d => resolve(d as T),
         reject,

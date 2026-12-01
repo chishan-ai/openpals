@@ -5,7 +5,7 @@
  * - Serves `dsh-app://app/` inside a hidden Electron `BrowserWindow` with `window.__DSH_TRANSPORT__.streamBaseUrl`
  *   and `webRequest.onBeforeSendHeaders` attaching Host credentials to `ws://127.0.0.1/*` (exact `apps/desktop` pattern)
  * - Verifies `node:sqlite` L1 schema + Chinese trigram FTS5 + single-file `hub-worker.js` inside Electron's Node runtime
- * - Verifies full P1 `@dsh-multiplayer/client-ui` `RoomWorkspacePage` inside `dsh-app://app/`:
+ * - Verifies full P1 `openpals-client-ui` `RoomWorkspacePage` inside `dsh-app://app/`:
  *   EmptyState -> HostRoomDialog -> Invite URI -> `#general` message post -> TaskBoard create & claim, with zero errors.
  */
 import { spawn } from 'node:child_process'

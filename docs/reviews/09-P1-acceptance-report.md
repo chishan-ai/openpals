@@ -12,11 +12,11 @@
 | 里程碑 | 核心交付内容 | 对应测试文件 / 脚本 | 状态 |
 | :--- | :--- | :--- | :---: |
 | **M0** | 自动化开发环境脚本 `scripts/setup-dev-tools.sh`；`T0` 契约守护套件解耦独立 `ContractHarnessService` | `tests/p0-contracts.spec.ts` | 已合入 |
-| **M1** | `@dsh-multiplayer/protocol`（双入口：浏览器安全主入口 + `/node` 密码学子入口；`dshm://` 邀请串编解码与 `#psk` 脱敏；Ed25519 / X25519 / HKDF-SHA256 / AES-256-GCM 双向握手与 `16,384` 早期帧缓冲） | `tests/protocol-schemas-and-invite.spec.ts`<br>`tests/protocol-handshake.spec.ts` | 已合入 |
+| **M1** | `openpals-protocol`（双入口：浏览器安全主入口 + `/node` 密码学子入口；`dshm://` 邀请串编解码与 `#psk` 脱敏；Ed25519 / X25519 / HKDF-SHA256 / AES-256-GCM 双向握手与 `16,384` 早期帧缓冲） | `tests/protocol-schemas-and-invite.spec.ts`<br>`tests/protocol-handshake.spec.ts` | 已合入 |
 | **M2** | `RoomHub` 权威 SQLite 状态机（13 张 `STRICT` 表、中文 `trigram` FTS5、双层令牌桶限速、6 位 SAS 配对队列、踢人旋转 `relayDoorToken`、12 动作任务状态机 + CAS + DFS 环检测、`hop = 7 > 6` 唤醒熔断、`<= 128 KiB` 快照分片、`112 KiB` 单事件上限） | `tests/room-hub.spec.ts`<br>`tests/room-hub-review.spec.ts` | 已合入 |
 | **M3** | 本地私有目录与原子写入（`0o700` / `0o600`）、`MirrorStore` 离线只读镜像（`finishBaseline` 单事务原子替换）、零外部依赖单文件 `lib/hub-worker.js`、`DirectTransport`、`HubSyncCoordinator`、`CaptainRoomNode` / `MemberRoomNode` | `tests/mirror-store.spec.ts`<br>`tests/direct-sync.spec.ts` | 已合入 |
 | **M4a / M4b** | `AgentBindingsStore`、`compat.ts`（唯一 DSH 接口隔离层 + 空会话延迟挂载防劫持 + 禁用单机 `team_task_*`）、7 个 P1 房间工具、`AgentBridge`（2s 按 Thread 合并唤醒、`causeSeqs` 轮次因果追踪、UTC 日预算熔断）、`RoomManager` 多房间容器、`/room` 斜杠命令 | `tests/room-tools.spec.ts`<br>`tests/agent-bridge-multiroom.spec.ts` | 已合入 |
-| **M5a / M5b** | `@dsh-multiplayer/relay` 无状态零落盘 E2EE 盲中继服务（常数时间令牌校验、`peer_open` 严格早于 `client_joined`、256 KiB 载荷上限、8 MiB 慢消费者保护）与 `RelayTransport` / `RelayRoomHostClient`（纯出站零入站端口 `workerPort === 0`、PSK 轮换在线保活、踢人同步旋转 `doorTokenHash`） | `tests/relay-server.spec.ts`<br>`tests/blind-relay.spec.ts` | 已合入 |
+| **M5a / M5b** | `openpals-relay` 无状态零落盘 E2EE 盲中继服务（常数时间令牌校验、`peer_open` 严格早于 `client_joined`、256 KiB 载荷上限、8 MiB 慢消费者保护）与 `RelayTransport` / `RelayRoomHostClient`（纯出站零入站端口 `workerPort === 0`、PSK 轮换在线保活、踢人同步旋转 `doorTokenHash`） | `tests/relay-server.spec.ts`<br>`tests/blind-relay.spec.ts` | 已合入 |
 | **M6a / M6b** | `/multiplayer/ws` 多路复用 `BrowserChannel`（`isOwnerPeer`、强校验本机人类 `actorId`、剥离 `causeSeqs`、拦截 `wake.ack`）、`ClientRoomModel`、完整 React 房间工作台（多房间切换栏、频道与 Thread、任务看板、成员面板、配对弹窗、“打开会话”跳转、中英双语）与 `dsh-multiplayer` CLI 启动器（stdin 隐藏读取邀请串） | `tests/browser-channel-and-model.spec.ts`<br>`tests/cli-helpers.spec.ts`<br>`scripts/verify-m6-ui-playwright.mjs` | 已合入 |
 | **M7** | 清退全部 `P0*` 临时帧与遗留字段；补齐真实 Web/Desktop `'standard'` 预设兼容修正（`L2 v3.6`）；完成单机多进程双 `DSH_HOME` + 独立盲中继 + 双浏览器上下文全链路验收与 Electron 44 `dsh-app://app` P1 工作台验收 | `scripts/verify-p1-multiplayer-e2e.mjs`<br>`scripts/verify-p1-electron.mjs` | 本次合入 |
 
@@ -56,7 +56,7 @@
 ### 3.2 `T3` 真机多进程 / 浏览器 / Electron 端到端验收
 
 1. **`scripts/verify-p1-multiplayer-e2e.mjs`（L0 / M7 DoD 第 1–5 步完整剧本）**：
-   - **拓扑**：单机启动 **1 个独立 `@dsh-multiplayer/relay` 盲中继进程** + **2 个完全隔离 `DSH_HOME` 的真实 `dsh` Web 进程（Alice 与 Bob）** + **2 个隔离 Headless Chrome 上下文** + **本地受控 OpenAI SSE 模型服务**。
+   - **拓扑**：单机启动 **1 个独立 `openpals-relay` 盲中继进程** + **2 个完全隔离 `DSH_HOME` 的真实 `dsh` Web 进程（Alice 与 Bob）** + **2 个隔离 Headless Chrome 上下文** + **本地受控 OpenAI SSE 模型服务**。
    - **实测结果（`ok: true`，`pageErrors: []`）**：
      - **DoD #1**：Alice 同时托管 `Room-Main`（`relay` 盲中继模式）与 `Room-Side`（`direct` 直连模式），并在 `Room-Main` 绑定 `@a1-fe`、`@a2-qa`；
      - **DoD #2**：Bob 通过 `dshm://...#<psk>` 中继邀请串申请入房，Alice 与 Bob 浏览器界面核对一致的 **6 位配对码**（如 `581504`）后批准入房，Bob 绑定 `@b1-api`、`@b2-db`；
@@ -95,7 +95,7 @@
 
 1. **公网中继部署**：在任一具备公网 IP / 域名的轻量云主机运行：
    ```sh
-   npx @dsh-multiplayer/relay --host 0.0.0.0 --port 8787
+   npx openpals-relay --host 0.0.0.0 --port 8787
    ```
    （生产环境建议前置 Caddy / Nginx 配置 TLS 反代为 `wss://relay.example.com`。）
 2. **机器 A（队长，如家庭宽带）**：

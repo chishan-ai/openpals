@@ -131,7 +131,7 @@ function rawDataToBuffer(raw: WebSocket.RawData): Buffer {
 }
 
 /**
- * Stateless E2EE blind ciphertext relay server (`@dsh-multiplayer/relay`, L1 §4.3):
+ * Stateless E2EE blind ciphertext relay server (`openpals-relay`, L1 §4.3):
  * - Zero disk persistence, zero inspection or logging of tokens or inner payloads.
  * - Constant-time `timingSafeEqual` verification of `hostToken`, `joinTokenHash`, and `doorTokenHash`.
  * - Zero-copy binary routing `[connId: uint32BE][ciphertext]` with hard 256 KiB payload cap & rate limits.

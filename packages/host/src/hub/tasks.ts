@@ -14,7 +14,7 @@ import {
   type TaskViewForModel,
   type ThreadId,
   type WakeReason,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 
 export interface TaskRow {
   task_id: string

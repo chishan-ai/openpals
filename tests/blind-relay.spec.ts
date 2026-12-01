@@ -29,7 +29,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
-import { DEFAULT_GENERAL_CHANNEL_ID, type Handle } from '@dsh-multiplayer/protocol'
+import { DEFAULT_GENERAL_CHANNEL_ID, type Handle } from 'openpals-protocol'
 import {
   BlindRelayServer,
   startBlindRelayServer,

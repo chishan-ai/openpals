@@ -19,7 +19,7 @@ import type {
   TaskView,
   ThreadId,
   ThreadView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import { escapeLikePattern, escapeTrigramPhrase } from '../hub/schema.js'
 import { ensurePrivateDir } from '../storage/local-files.js'
 

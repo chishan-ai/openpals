@@ -10,7 +10,7 @@ import {
   type TaskView,
   type ThreadId,
   type WakeView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import {
   brandSessionId,
   buildRoomNoticeMessage,

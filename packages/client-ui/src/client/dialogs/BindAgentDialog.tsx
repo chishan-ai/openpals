@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Input, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import { HANDLE_PATTERN, type Handle, type LocalWorkspaceSummary, type RoomId } from '@dsh-multiplayer/protocol'
+import { HANDLE_PATTERN, type Handle, type LocalWorkspaceSummary, type RoomId } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import { suggestAgentHandle } from '../model.js'
 

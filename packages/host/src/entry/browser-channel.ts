@@ -10,7 +10,7 @@ import {
   type BrowserUpstreamFrame,
   type LocalRoomSummary,
   type RoomId,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import { isOwnerPeer } from '../compat.js'
 import type { RoomManager } from '../node/room-manager.js'
 import type { RoomNode } from '../node/room-node.js'

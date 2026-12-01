@@ -17,8 +17,8 @@ import {
   type TaskId,
   type TaskView,
   type ThreadId,
-} from '@dsh-multiplayer/protocol'
-import { generateNodeIdentity } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { generateNodeIdentity } from 'openpals-protocol/node'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   PAIRING_TTL_MS,

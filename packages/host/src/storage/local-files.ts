@@ -20,8 +20,8 @@ import {
   base64UrlToBytes,
   bytesToBase64Url,
   type RoomId,
-} from '@dsh-multiplayer/protocol'
-import { generateNodeIdentity, restoreNodeIdentity, type NodeIdentity } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { generateNodeIdentity, restoreNodeIdentity, type NodeIdentity } from 'openpals-protocol/node'
 import { z } from 'zod'
 
 const Base64UrlSchema = z.string().regex(/^[A-Za-z0-9_-]+$/).max(4096)

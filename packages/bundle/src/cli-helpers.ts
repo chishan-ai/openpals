@@ -4,6 +4,7 @@ export interface BundleCliCommand {
   readonly mode: 'host' | 'join' | 'help'
   readonly roomName?: string
   readonly relayUrl?: string
+  readonly tunnel?: 'cloudflared'
   readonly inviteUri?: string
   readonly profile: string
   readonly port?: string
@@ -27,6 +28,7 @@ export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
 
   let roomName: string | undefined
   let relayUrl: string | undefined
+  let tunnel: 'cloudflared' | undefined
   let inviteUri: string | undefined
   let profile = process.env['DSH_PROFILE'] ?? 'mp'
   let port: string | undefined
@@ -43,6 +45,12 @@ export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
       const next = argv[++i]
       if (!next) throw new Error('Missing value for --relay')
       relayUrl = next
+    } else if (arg === '--tunnel' || arg === '-t') {
+      const peek = argv[i + 1]
+      if (peek === 'cloudflared') {
+        i++
+      }
+      tunnel = 'cloudflared'
     } else if (arg === '--profile') {
       const next = argv[++i]
       if (!next) throw new Error('Missing value for --profile')
@@ -70,6 +78,7 @@ export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
     mode: sub,
     ...(roomName !== undefined ? { roomName } : {}),
     ...(relayUrl !== undefined ? { relayUrl } : {}),
+    ...(tunnel !== undefined ? { tunnel } : {}),
     ...(inviteUri !== undefined ? { inviteUri } : {}),
     profile,
     ...(port !== undefined ? { port } : {}),
@@ -79,7 +88,7 @@ export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
 }
 
 export function isPluginMountedInConfigDump(configDump: string): boolean {
-  return configDump.includes('@dsh-multiplayer/host') || configDump.includes('multiplayer-host')
+  return configDump.includes('openpals-host') || configDump.includes('openpals')
 }
 
 export function buildChildLaunchSpec(
@@ -94,6 +103,10 @@ export function buildChildLaunchSpec(
     delete env['DSH_ROOM_JOIN']
     if (cmd.relayUrl?.trim()) {
       env['DSH_ROOM_RELAY'] = cmd.relayUrl.trim()
+      delete env['DSH_ROOM_TUNNEL']
+    } else if (cmd.tunnel === 'cloudflared') {
+      env['DSH_ROOM_TUNNEL'] = 'cloudflared'
+      delete env['DSH_ROOM_RELAY']
     }
   } else if (cmd.mode === 'join') {
     const inv = (resolvedInviteUri ?? cmd.inviteUri ?? '').trim()
@@ -102,6 +115,7 @@ export function buildChildLaunchSpec(
     }
     env['DSH_ROOM_JOIN'] = inv
     delete env['DSH_ROOM_HOST']
+    delete env['DSH_ROOM_TUNNEL']
   }
 
   const dshArgs = ['--profile', cmd.profile]
@@ -109,9 +123,14 @@ export function buildChildLaunchSpec(
   if (cmd.host) dshArgs.push('--host', cmd.host)
   if (cmd.port) dshArgs.push('--port', cmd.port)
 
+  const viaDesc = cmd.relayUrl
+    ? ` via relay ${cmd.relayUrl}`
+    : cmd.tunnel === 'cloudflared'
+      ? ' via free cross-net tunnel (cloudflared)'
+      : ''
   const safeBanner = cmd.mode === 'host'
-    ? `[dsh-multiplayer] launching profile "${cmd.profile}" hosting "${cmd.roomName?.trim() || 'Team Room'}"${cmd.relayUrl ? ` via relay ${cmd.relayUrl}` : ''}`
-    : `[dsh-multiplayer] launching profile "${cmd.profile}" joining ${stripInviteFragmentForLog(resolvedInviteUri ?? cmd.inviteUri ?? '')}`
+    ? `[openpals] launching profile "${cmd.profile}" hosting "${cmd.roomName?.trim() || 'Team Room'}"${viaDesc}`
+    : `[openpals] launching profile "${cmd.profile}" joining ${stripInviteFragmentForLog(resolvedInviteUri ?? cmd.inviteUri ?? '')}`
 
   return { dshArgs, env, safeBanner }
 }

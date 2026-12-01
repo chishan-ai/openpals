@@ -3,8 +3,8 @@ import type {
   NodeId,
   PendingPairingView,
   RoomId,
-} from '@dsh-multiplayer/protocol'
-import type { HostedRoomSecurity } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import type { HostedRoomSecurity } from 'openpals-protocol/node'
 import { PAIRING_TTL_MS } from '../hub/auth.js'
 import type { RoomHub } from '../hub/room-hub.js'
 import type { HubWorkerSupervisor, RoomWorkerHandler } from '../hub-worker/supervisor.js'

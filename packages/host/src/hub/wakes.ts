@@ -9,7 +9,7 @@ import {
   type ThreadId,
   type WakeReason,
   type WakeView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 
 export interface PendingWakeRow {
   wake_id: string

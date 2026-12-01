@@ -8,7 +8,7 @@ import {
   type Handle,
   type LocalAgentBinding,
   type RoomId,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import { z } from 'zod'
 import { LocalFileError, atomicWriteJson, readJsonFile } from './local-files.js'
 

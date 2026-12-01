@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Input, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActorId, ChannelId, LocalAgentBinding, RoomId } from '@dsh-multiplayer/protocol'
+import type { ActorId, ChannelId, LocalAgentBinding, RoomId } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState } from '../model.js'
 

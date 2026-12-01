@@ -13,7 +13,7 @@ import {
   type NodeId,
   type RoomId,
   type SyncFrame,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import {
   computeSasCode,
   deriveNodeId,
@@ -21,7 +21,7 @@ import {
   type HostedRoomSecurity,
   type SecureChannel,
   type VerifiedAuthRequest,
-} from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol/node'
 import { WebSocketServer } from 'ws'
 import { WebSocketFrameDuplex } from '../transport/ws-duplex.js'
 import { RelayRoomHostClient } from './relay-host-client.js'

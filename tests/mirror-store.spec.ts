@@ -10,8 +10,8 @@ import {
   type Handle,
   type NodeId,
   type RoomId,
-} from '@dsh-multiplayer/protocol'
-import { generateNodeIdentity, generatePsk } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { generateNodeIdentity, generatePsk } from 'openpals-protocol/node'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   LocalFileError,

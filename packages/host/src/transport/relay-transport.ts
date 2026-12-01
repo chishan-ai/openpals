@@ -6,9 +6,10 @@ import {
   encodeRelayDataFrame,
   resolveInviteWebSocketUrl,
   type RelayErrorCode,
-} from '@dsh-multiplayer/protocol'
-import type { FrameDuplex } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import type { FrameDuplex } from 'openpals-protocol/node'
 import type { ConnectEndpoint, Transport } from './direct-transport.js'
+import { resolveWebSocketProxyAgent } from './proxy-agent.js'
 
 const MAX_EARLY_DUPLEX_QUEUE = 512
 
@@ -171,7 +172,7 @@ export interface RelayTransportOptions {
 }
 
 /**
- * Outbound member-side transport over `@dsh-multiplayer/relay` (L1 §4.3, L2 §2.5):
+ * Outbound member-side transport over `openpals-relay` (L1 §4.3, L2 §2.5):
  * Performs `client_join { roomId, accessToken }` admission before yielding an E2EE `FrameDuplex`.
  */
 export class RelayTransport implements Transport {
@@ -193,12 +194,14 @@ export class RelayTransport implements Transport {
     }
 
     const url = resolveInviteWebSocketUrl(target)
+    const agent = resolveWebSocketProxyAgent(url)
     const roomId = target.roomId
     const accessToken = target.relayAccessToken
 
     return await new Promise<FrameDuplex>((resolve, reject) => {
       let settled = false
       const ws = new WebSocket(url, {
+        ...(agent ? { agent } : {}),
         maxPayload: MAX_WIRE_FRAME_BYTES + 4096,
         handshakeTimeout: this.connectTimeoutMs,
       })

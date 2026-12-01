@@ -50,10 +50,10 @@ importers:
 
   packages/bundle:
     dependencies:
-      '@dsh-multiplayer/client-ui':
+      openpals-client-ui:
         specifier: workspace:*
         version: link:../client-ui
-      '@dsh-multiplayer/host':
+      openpals-host:
         specifier: workspace:*
         version: link:../host
 
@@ -92,7 +92,7 @@ importers:
       '@deepseek-ai/dsh-client-ui-slots':
         specifier: 0.2.3-alpha.2
         version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)
-      '@dsh-multiplayer/protocol':
+      openpals-protocol:
         specifier: workspace:*
         version: link:../protocol
       react:
@@ -104,7 +104,7 @@ importers:
 
   packages/host:
     dependencies:
-      '@dsh-multiplayer/protocol':
+      openpals-protocol:
         specifier: workspace:*
         version: link:../protocol
       ws:

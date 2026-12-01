@@ -26,7 +26,7 @@ import {
   type ActorId,
   type BrowserDownstreamFrame,
   type Handle,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import MultiplayerHostService from '../packages/host/lib/index.js'
 import { ClientRoomModel } from '../packages/client-ui/src/client/model.js'
 

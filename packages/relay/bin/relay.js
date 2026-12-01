@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import { parseRelayCliArgs, startBlindRelayServer } from '../lib/index.js'
 
-const HELP_TEXT = `Usage: dsh-multiplayer-relay [options]
+const HELP_TEXT = `Usage: openpals-relay [options]
 
-Stateless E2EE blind ciphertext relay for dsh-multiplayer (zero disk persistence).
+Stateless E2EE blind ciphertext relay for OpenPals (zero disk persistence).
 
 Options:
   -p, --port <port>              Port to listen on (default: 8787, or RELAY_PORT)
@@ -27,7 +27,7 @@ async function main() {
     maxPeersPerRoom: cfg.maxPeersPerRoom,
   })
   process.stdout.write(
-    `[dsh-multiplayer-relay] listening on ${server.url} (maxRooms=${cfg.maxRooms}, maxPeersPerRoom=${cfg.maxPeersPerRoom})\n`,
+    `[openpals-relay] listening on ${server.url} (maxRooms=${cfg.maxRooms}, maxPeersPerRoom=${cfg.maxPeersPerRoom})\n`,
   )
 
   let shuttingDown = false
@@ -42,6 +42,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  process.stderr.write(`[dsh-multiplayer-relay] fatal: ${err instanceof Error ? err.message : String(err)}\n`)
+  process.stderr.write(`[openpals-relay] fatal: ${err instanceof Error ? err.message : String(err)}\n`)
   process.exit(1)
 })

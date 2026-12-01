@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { redactInviteSecret } from '@dsh-multiplayer/protocol'
+import { redactInviteSecret } from 'openpals-protocol'
 import { registerSlashCommand } from '../compat.js'
 import type { RoomManager } from '../node/room-manager.js'
 
@@ -15,7 +15,7 @@ export function mountRoomSlashCommand(
   return registerSlashCommand(ctx, {
     name: 'room',
     description: 'Manage multiplayer collaboration rooms',
-    input: { hint: 'host <name> | join <invite> | invite [room] | open' },
+    input: { hint: 'host [--tunnel] <name> | join <invite> | invite [room] | open' },
     handler: async ({ rawInput }) => {
       const trimmed = rawInput.trim()
       onCommandRecorded?.(redactInviteSecret(trimmed.split('#')[0] ?? trimmed))
@@ -30,16 +30,23 @@ export function mountRoomSlashCommand(
         }
 
         if (trimmed === 'host' || trimmed.startsWith('host ')) {
-          const roomName = trimmed.slice('host'.length).trim() || 'Team Room'
-          const defaultRelay = manager.defaultRelayUrl
+          let rest = trimmed.slice('host'.length).trim()
+          let forceTunnel = false
+          if (rest === '--tunnel' || rest.startsWith('--tunnel ')) {
+            forceTunnel = true
+            rest = rest.slice('--tunnel'.length).trim()
+          }
+          const roomName = rest || 'Team Room'
+          const defaultRelay = forceTunnel ? undefined : manager.defaultRelayUrl
+          const mode = forceTunnel ? 'tunnel' : defaultRelay ? 'relay' : 'direct'
           const { roomId, invite } = await manager.hostRoom({
             name: roomName,
-            mode: defaultRelay ? 'relay' : 'direct',
+            mode,
             ...(defaultRelay ? { relayUrl: defaultRelay } : {}),
           })
           return {
             kind: 'success',
-            text: `Hosting room "${roomName}" (${roomId}). Share invite URI:\n${invite}`,
+            text: `Hosting room "${roomName}" (${roomId}, mode=${mode}). Share invite URI:\n${invite}`,
           }
         }
 

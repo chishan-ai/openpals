@@ -25,7 +25,7 @@ import {
   type ThreadId,
   type ThreadView,
   type WakeView,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import {
   ProtocolHandshakeError,
   clientHandshake,
@@ -33,7 +33,7 @@ import {
   type HandshakeErrorCode,
   type NodeIdentity,
   type SecureChannel,
-} from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol/node'
 import type { RoomHub } from '../hub/room-hub.js'
 import type { HubSyncCoordinator } from './sync-session.js'
 import { MirrorBaselineError, MirrorSeqGapError, MirrorStore, type MessagePage } from './mirror-store.js'

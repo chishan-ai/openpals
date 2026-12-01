@@ -21,7 +21,7 @@ import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 export { defineTool }
 export type { Agent, SessionId, UserMessage }
 import type {} from '@deepseek-ai/dsh-workspace'
-import type { ChannelId, Handle, LocalWorkspaceSummary, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
+import type { ChannelId, Handle, LocalWorkspaceSummary, RoomId, ThreadId } from 'openpals-protocol'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {

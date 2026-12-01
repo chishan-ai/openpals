@@ -137,7 +137,7 @@ sequenceDiagram
 
 - 每条连接独立前向保密；中继和隧道无法解密，也无法做中间人；老成员凭 Ed25519 身份与 `relayDoorToken` 重连，队长轮换邀请 PSK 不影响已有成员。
 - 断线重连时成员带上最后确认的序号，Hub 补发缺失事件；队长离线时成员可只读浏览本地 `mirror.v1.sqlite` 缓存。
-- 中继是独立的小包 `@dsh-multiplayer/relay`：星形二进制密文转发、不落盘、限帧大小与速率、房间超时回收。可 `npx` 运行、Docker 部署或部署到 Cloudflare Workers；国内团队建议香港或国内轻量云自建。
+- 中继是独立的小包 `openpals-relay`：星形二进制密文转发、不落盘、限帧大小与速率、房间超时回收。可 `npx` 运行、Docker 部署或部署到 Cloudflare Workers；国内团队建议香港或国内轻量云自建。
 
 ---
 
@@ -168,8 +168,8 @@ dsh-multiplayer/
 ├── .gitignore                        # 忽略 deepseek-harness/ 及构建产物
 ├── deepseek-harness/                 # [仅本地存在，不入库] 官方源码参照与联调宿主
 └── packages/
-    ├── protocol/                     # @dsh-multiplayer/protocol：Branded IDs、帧格式、Zod Schema；E2EE 握手原语在 /node 子路径（浏览器不导入）
-    ├── host/                         # @dsh-multiplayer/host
+    ├── protocol/                     # openpals-protocol：Branded IDs、帧格式、Zod Schema；E2EE 握手原语在 /node 子路径（浏览器不导入）
+    ├── host/                         # openpals-host
     │   ├── compat.ts                 # 所有 DSH Host API 调用的唯一隔离适配层
     │   ├── hub/                      # 领域引擎 + node:sqlite + 常驻公共 Agent 托管
     │   ├── hub-worker/               # 网络隔离 worker_threads：监听 / E2EE 握手 / 解密 / 校验 / 限流
@@ -177,8 +177,8 @@ dsh-multiplayer/
     │   ├── node/                     # RoomManager + RoomNode：多房间容器、连接重连、EventSeq 追赶
     │   ├── bridge/                   # AgentBridge：按 (roomId, actorId) 隔离多 Agent 绑定、唤醒、降权与闭包工具
     │   └── entry/                    # 环境变量入口、/room 命令、/multiplayer/* 多房间多路复用路由
-    ├── client-ui/                    # @dsh-multiplayer/client-ui（独立 tsdown 产出 client.js）：工作台 + 右侧伴随栏
-    ├── relay/                        # @dsh-multiplayer/relay：无状态 E2EE 密文盲中继服务
+    ├── client-ui/                    # openpals-client-ui（独立 tsdown 产出 client.js）：工作台 + 右侧伴随栏
+    ├── relay/                        # openpals-relay：无状态 E2EE 密文盲中继服务
     └── bundle/                       # dsh-multiplayer 主安装入口 + CLI 薄启动器（dsh.bundle + bin/cli.js）
 ```
 

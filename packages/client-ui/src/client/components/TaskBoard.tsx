@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Input, Pill, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActorView, TaskDepView, TaskId, TaskStatus, TaskTransition, TaskView } from '@dsh-multiplayer/protocol'
+import type { ActorView, TaskDepView, TaskId, TaskStatus, TaskTransition, TaskView } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 
 function scopesOverlap(aRaw: string, bRaw: string): boolean {

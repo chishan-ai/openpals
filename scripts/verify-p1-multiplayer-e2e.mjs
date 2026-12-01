@@ -2,7 +2,7 @@
 /**
  * Full P1 MVP End-to-End Acceptance Suite (`docs/design/development-plan.md` M7 DoD #1–#5):
  * Spawns on a single host:
- *   - 1 standalone zero-disk `@dsh-multiplayer/relay` process (`packages/relay/bin/relay.js`)
+ *   - 1 standalone zero-disk `openpals-relay` process (`packages/relay/bin/relay.js`)
  *   - 1 local deterministic OpenAI-Completions SSE server driving `@b1-api` & `@a2-qa`
  *   - 2 completely isolated `DSH_HOME` real `dsh` Web processes (`alice-home` & `bob-home`)
  *   - 2 isolated Headless Chrome `BrowserContext`s (`alicePage` & `bobPage`)

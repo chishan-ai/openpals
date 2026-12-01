@@ -48,8 +48,8 @@ import {
   type ThreadStatus,
   type ThreadView,
   type WakeView,
-} from '@dsh-multiplayer/protocol'
-import { generateSecretToken, type VerifiedAuthRequest } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { generateSecretToken, type VerifiedAuthRequest } from 'openpals-protocol/node'
 import {
   HubAuthManager,
   allocateUniqueHumanHandle,

@@ -1,5 +1,5 @@
 import { Button, StateDot, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { LocalRoomSummary, RoomConnectionState, RoomId } from '@dsh-multiplayer/protocol'
+import type { LocalRoomSummary, RoomConnectionState, RoomId } from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 
 export function connectionToDotState(conn: RoomConnectionState): StateDotState {

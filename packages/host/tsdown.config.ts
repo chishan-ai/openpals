@@ -9,7 +9,7 @@ export default defineConfig([
     dts: true,
     clean: true,
     deps: {
-      neverBundle: [/^@deepseek-ai\//, '@dsh-multiplayer/protocol', '@dsh-multiplayer/protocol/node', 'ws'],
+      neverBundle: [/^@deepseek-ai\//, 'openpals-protocol', 'openpals-protocol/node', 'ws'],
     },
   },
   {

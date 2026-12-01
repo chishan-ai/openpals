@@ -8,8 +8,8 @@ import {
   decodeRelayDataFrame,
   encodeRelayDataFrame,
   type RelayControlFrame,
-} from '@dsh-multiplayer/protocol'
-import { deriveRelayJoinToken, generatePsk, generateSecretToken, sha256Hex } from '@dsh-multiplayer/protocol/node'
+} from 'openpals-protocol'
+import { deriveRelayJoinToken, generatePsk, generateSecretToken, sha256Hex } from 'openpals-protocol/node'
 import { BlindRelayServer, parseRelayCliArgs, startBlindRelayServer } from '../packages/relay/lib/index.js'
 
 class TestRelaySocket {
@@ -106,7 +106,7 @@ class TestRelaySocket {
   }
 }
 
-describe('M5a @dsh-multiplayer/relay Stateless E2EE Blind Relay Server (T1/T2)', () => {
+describe('M5a openpals-relay Stateless E2EE Blind Relay Server (T1/T2)', () => {
   const servers: BlindRelayServer[] = []
   const sockets: TestRelaySocket[] = []
 

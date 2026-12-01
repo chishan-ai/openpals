@@ -1,12 +1,22 @@
 {
-  "name": "dsh-multiplayer",
-  "version": "0.0.1",
-  "description": "Multiplayer shared rooms and multi-agent collaboration plugin for DeepSeek Harness",
+  "name": "openpals",
+  "version": "0.1.0",
+  "description": "OpenPals — Multiplayer shared rooms and multi-agent collaboration plugin for DeepSeek Harness",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-bundle",
+    "openpals",
+    "multiplayer",
+    "multi-agent",
+    "e2ee"
+  ],
   "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",
   "bin": {
-    "dsh-multiplayer": "./bin/cli.js"
+    "openpals": "./bin/cli.js"
   },
   "exports": {
     ".": "./lib/index.js",
@@ -25,14 +35,15 @@
   "files": [
     "bin",
     "lib",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "README.md"
   ],
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@dsh-multiplayer/client-ui": "workspace:*",
-    "@dsh-multiplayer/host": "workspace:*"
+    "openpals-client-ui": "workspace:*",
+    "openpals-host": "workspace:*"
   }
 }

@@ -8,19 +8,19 @@ export default defineConfig({
   resolve: {
     alias: [
       {
-        find: /^@dsh-multiplayer\/protocol\/node$/,
+        find: /^openpals-protocol\/node$/,
         replacement: resolve(import.meta.dirname, 'packages/protocol/src/node.ts'),
       },
       {
-        find: /^@dsh-multiplayer\/protocol$/,
+        find: /^openpals-protocol$/,
         replacement: resolve(import.meta.dirname, 'packages/protocol/src/index.ts'),
       },
       {
-        find: /^@dsh-multiplayer\/host$/,
+        find: /^openpals-host$/,
         replacement: resolve(import.meta.dirname, 'packages/host/src/index.ts'),
       },
       {
-        find: /^@dsh-multiplayer\/relay$/,
+        find: /^openpals-relay$/,
         replacement: resolve(import.meta.dirname, 'packages/relay/src/index.ts'),
       },
       {

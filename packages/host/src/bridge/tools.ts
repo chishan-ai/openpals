@@ -17,7 +17,7 @@ import {
   type TaskView,
   type TaskViewForModel,
   type ThreadId,
-} from '@dsh-multiplayer/protocol'
+} from 'openpals-protocol'
 import { defineTool, registerScopedRoomTools, type ClaimedTurnContext } from '../compat.js'
 import { projectTaskForModel } from '../hub/tasks.js'
 import type { RoomNode, RoomView } from '../node/room-node.js'

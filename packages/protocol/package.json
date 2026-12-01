@@ -1,7 +1,7 @@
 {
-  "name": "@dsh-multiplayer/protocol",
-  "version": "0.0.1",
-  "description": "Shared wire frames, domain events, schemas, and E2EE handshake primitives for dsh-multiplayer",
+  "name": "openpals-protocol",
+  "version": "0.1.0",
+  "description": "Shared wire frames, domain events, schemas, and E2EE handshake primitives for OpenPals",
   "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",

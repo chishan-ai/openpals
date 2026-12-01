@@ -1,2 +1,2 @@
-export const BUNDLE_NAME = 'dsh-multiplayer'
+export const BUNDLE_NAME = 'openpals'
 export * from './cli-helpers.js'

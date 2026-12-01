@@ -5,7 +5,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { ChannelId, Handle, RoomId } from '@dsh-multiplayer/protocol'
+import type { ChannelId, Handle, RoomId } from 'openpals-protocol'
 import {
   buildRoomNoticeMessage,
   buildRoomUserMessage,

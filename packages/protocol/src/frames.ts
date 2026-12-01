@@ -532,7 +532,7 @@ export const BrowserUpstreamFrameSchema = z.discriminatedUnion('kind', [
 export type BrowserUpstreamFrame = z.infer<typeof BrowserUpstreamFrameSchema>
 
 // ============================================================================
-// 4. Stateless E2EE Blind Relay Protocol (`@dsh-multiplayer/relay`, L1 §4.3)
+// 4. Stateless E2EE Blind Relay Protocol (`openpals-relay`, L1 §4.3)
 // ============================================================================
 
 const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/)
