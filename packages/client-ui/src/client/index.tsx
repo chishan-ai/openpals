@@ -146,12 +146,6 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
           rooms={state.rooms}
           onSelectRoom={id => model.selectRoom(id)}
           onOpenHost={() => model.openDialog({ kind: 'host' })}
-          onOpenQuickTunnelHost={() =>
-            model.openDialog({
-              kind: 'host',
-              initialMode: 'relay',
-              initialName: t('defaultQuickRoomName'),
-            })}
           onOpenJoin={() => model.openDialog({ kind: 'join' })}
           t={t}
         />
