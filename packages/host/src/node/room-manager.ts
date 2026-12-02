@@ -2,7 +2,11 @@ import { existsSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { listLocalWorkspaces as readRegistryWorkspaces, type SessionId } from '../compat.js'
+import {
+  listAvailableAgentPresets,
+  listLocalWorkspaces as readRegistryWorkspaces,
+  type SessionId,
+} from '../compat.js'
 import {
   createRoomId,
   formatInviteUri,
@@ -10,11 +14,14 @@ import {
   resolveInviteWebSocketUrl,
   type ActorId,
   type ActorView,
+  type AgentPresetOption,
   type BaselinePart,
   type CommandAction,
   type CommandResultFrame,
   type Handle,
   type InviteMode,
+  type InviteStatusView,
+  type InviteTicketSummary,
   type LocalAgentBinding,
   type LocalRoomSummary,
   type LocalWorkspaceSummary,
@@ -358,6 +365,14 @@ export class RoomManager {
   }
 
   async createInvite(roomId: RoomId, opts?: { maxUses?: number; ttlHours?: number }): Promise<string> {
+    const { invite } = await this.createInviteWithMeta(roomId, opts)
+    return invite
+  }
+
+  async createInviteWithMeta(
+    roomId: RoomId,
+    opts?: { maxUses?: number; ttlHours?: number },
+  ): Promise<{ invite: string; ticket: InviteTicketSummary; status: InviteStatusView }> {
     const bundle = this.requireHostedRoom(roomId)
     let reg = this.registry.get(roomId)
     const mode = reg?.mode ?? 'direct'
@@ -378,7 +393,7 @@ export class RoomManager {
       ttlMs,
     })
 
-    return formatInviteUri({
+    const invite = formatInviteUri({
       mode,
       authority,
       roomId,
@@ -387,6 +402,25 @@ export class RoomManager {
       psk: bundle.psk,
       tls: reg?.tls ?? false,
     })
+    return {
+      invite,
+      ticket: {
+        ticketId: ticket.ticketId,
+        maxUses: ticket.maxUses,
+        usedCount: 0,
+        expiresAt: ticket.expiresAt,
+      },
+      status: bundle.hub.openTicketsSummary(),
+    }
+  }
+
+  getInviteStatus(roomId: RoomId): InviteStatusView {
+    const bundle = this.requireHostedRoom(roomId)
+    return bundle.hub.openTicketsSummary()
+  }
+
+  async listAgentPresets(): Promise<AgentPresetOption[]> {
+    return await listAvailableAgentPresets(this.ctx)
   }
 
   async revokeInvites(roomId: RoomId, opts?: { rotatePsk?: boolean }): Promise<void> {

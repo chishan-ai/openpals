@@ -1,15 +1,49 @@
 import { useState } from 'react'
-import { Button, Input, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActorId, ChannelId, LocalAgentBinding, RoomId } from 'openpals-protocol'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
+import type {
+  ActorId,
+  AgentActivityPhase,
+  ChannelId,
+  LocalAgentBinding,
+  LocalRoomSummary,
+  NodeId,
+  RoomId,
+} from 'openpals-protocol'
 import type { MultiplayerLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState } from '../model.js'
+import { activityToDotState } from '../styles.js'
+import { RoomSwitcher } from './RoomSwitcher.js'
+
+function shortPhaseText(phase: AgentActivityPhase | undefined, t: (k: MultiplayerLocaleKey) => string): string {
+  switch (phase) {
+    case 'thinking':
+    case 'running_tool':
+      return t('agentRunningShort')
+    case 'waiting_local_approval':
+      return t('agentWaitingShort')
+    case 'budget_paused':
+      return t('agentBudgetShort')
+    case 'idle':
+    case undefined:
+      return t('agentIdleShort')
+  }
+}
 
 export function RoomSidebar(props: {
+  readonly rooms: readonly LocalRoomSummary[]
+  readonly activeSummary: LocalRoomSummary
   readonly roomId: RoomId
   readonly room: ActiveRoomViewState
+  readonly localNodeId: NodeId | null
   readonly activeChannelId: ChannelId
+  readonly channelUnread: Readonly<Record<string, number>>
   readonly bindings: readonly LocalAgentBinding[]
   readonly online: boolean
+  readonly compact?: boolean
+  readonly onSelectRoom: (roomId: RoomId) => void
+  readonly onOpenHost: () => void
+  readonly onOpenJoin: () => void
+  readonly onLeaveOrStop: () => void
   readonly onSelectChannel: (channelId: ChannelId) => void
   readonly onCreateChannel: (name: string) => Promise<void>
   readonly onOpenBindAgent: () => void
@@ -21,8 +55,14 @@ export function RoomSidebar(props: {
   const [creating, setCreating] = useState(false)
 
   const roomBindings = props.bindings.filter(b => b.roomId === props.roomId)
+  const sharedBindings = roomBindings.filter(b => b.sharedWorkspace)
   const onlineSet = new Set(props.room.onlineNodeIds)
   const actMap = new Map(props.room.agentActivities.map(a => [a.actorId, a]))
+  const actorMap = new Map(props.room.actors.map(a => [a.actorId, a]))
+  const enabledActors = props.room.actors.filter(a => a.enabled)
+  const onlineActorCount = enabledActors.filter(
+    a => props.online && (a.kind === 'resident_agent' || onlineSet.has(a.nodeId)),
+  ).length
 
   const handleAddChannel = async () => {
     const clean = newChannel.trim().replace(/^#+/, '').toLowerCase()
@@ -39,52 +79,97 @@ export function RoomSidebar(props: {
   return (
     <aside
       data-testid="room-sidebar"
+      className="mp-hairline-r mp-scroll"
       style={{
-        width: '236px',
+        width: props.compact ? '236px' : '252px',
         flexShrink: 0,
-        borderRight: '1px solid var(--dsw-color-border-subtle)',
-        background: 'var(--dsw-color-bg-secondary)',
+        background: 'var(--dsw-specific-sidebar-fill)',
         display: 'flex',
         flexDirection: 'column',
         padding: '12px',
-        gap: '16px',
-        overflowY: 'auto',
+        gap: '14px',
       }}
     >
+      {/* Top Multi-Room Switcher */}
+      <RoomSwitcher
+        rooms={props.rooms}
+        activeSummary={props.activeSummary}
+        onlineCount={onlineActorCount}
+        onSelectRoom={props.onSelectRoom}
+        onOpenHost={props.onOpenHost}
+        onOpenJoin={props.onOpenJoin}
+        onLeaveOrStop={props.onLeaveOrStop}
+        t={props.t}
+      />
+
+      <div className="mp-hairline-b" style={{ width: '100%' }} />
+
       {/* 1. Channels */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--dsw-color-text-secondary)', textTransform: 'uppercase' }}>
+      <section style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <div
+          style={{
+            fontSize: '11px',
+            fontWeight: 500,
+            lineHeight: '16px',
+            color: 'var(--dsw-alias-label-tertiary)',
+            padding: '0 4px',
+          }}
+        >
           {props.t('channelsTitle')}
         </div>
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
           {props.room.channels.filter(c => !c.archived).map((ch) => {
             const selected = ch.channelId === props.activeChannelId
+            const unread = props.channelUnread[ch.channelId] ?? 0
             return (
               <button
                 key={ch.channelId}
                 type="button"
+                className="mp-channel-row"
+                data-active={selected ? 'true' : 'false'}
                 data-testid={`channel-item-${ch.name}`}
                 onClick={() => props.onSelectChannel(ch.channelId)}
-                style={{
-                  textAlign: 'left',
-                  padding: '6px 10px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: '13px',
-                  fontWeight: selected ? 600 : 400,
-                  background: selected ? 'var(--dsw-color-bg-primary)' : 'transparent',
-                  color: 'var(--dsw-color-text-primary)',
-                }}
               >
-                # {ch.name}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  # {ch.name}
+                </span>
+                {unread > 0 && !selected && (
+                  <span
+                    data-testid={`channel-unread-${ch.name}`}
+                    style={{
+                      padding: '1px 6px',
+                      borderRadius: '999px',
+                      background: 'var(--dsw-alias-state-business-tertiary)',
+                      color: 'var(--dsw-alias-state-business-primary)',
+                      fontFamily: 'var(--dsw-font-family)',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      lineHeight: '15px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {unread}
+                  </span>
+                )}
               </button>
             )
           })}
         </div>
+
         {props.online && (
-          <div style={{ display: 'flex', gap: '4px', marginTop: '4px' }}>
-            <Input
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '2px 6px 2px 10px',
+              borderRadius: 'var(--dsw-radius-md, 12px)',
+            }}
+          >
+            <span style={{ fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)', flexShrink: 0 }}>+</span>
+            <input
+              type="text"
               value={newChannel}
               data-testid="new-channel-input"
               placeholder={props.t('newChannelPlaceholder')}
@@ -95,26 +180,52 @@ export function RoomSidebar(props: {
                   void handleAddChannel()
                 }
               }}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: 'none',
+                outline: 'none',
+                background: 'transparent',
+                color: 'var(--dsw-alias-label-primary)',
+                fontFamily: 'var(--dsw-font-family)',
+                fontSize: '12px',
+                lineHeight: '18px',
+                padding: '2px 0',
+              }}
             />
-            <Button size="sm" variant="outline" data-testid="add-channel-btn" disabled={!newChannel.trim() || creating} onClick={() => void handleAddChannel()}>
-              {props.t('addChannelBtn')}
-            </Button>
+            {newChannel.trim().length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="add-channel-btn"
+                disabled={creating}
+                onClick={() => void handleAddChannel()}
+              >
+                {props.t('addChannelBtn')}
+              </Button>
+            )}
           </div>
         )}
       </section>
 
-      {/* 2. Local Bound Agents */}
+      <div className="mp-hairline-b" style={{ width: '100%' }} />
+
+      {/* 2. Local Bound Private Agents */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--dsw-color-text-secondary)' }}>
-            {props.t('myAgentsTitle')} ({roomBindings.length})
-          </span>
-          <Button size="sm" variant="outline" data-testid="sidebar-bind-agent-btn" disabled={!props.online} onClick={props.onOpenBindAgent}>
-            + {props.t('bindAgentBtn')}
-          </Button>
+        <div
+          style={{
+            fontSize: '11px',
+            fontWeight: 500,
+            lineHeight: '16px',
+            color: 'var(--dsw-alias-label-tertiary)',
+            padding: '0 4px',
+          }}
+        >
+          {props.t('myAgentsTitle')} ({roomBindings.length})
         </div>
+
         {roomBindings.length === 0 ? (
-          <div style={{ fontSize: '12px', color: 'var(--dsw-color-text-secondary)' }}>
+          <div style={{ fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)', padding: '0 4px' }}>
             {props.t('noBoundAgents')}
           </div>
         ) : (
@@ -122,114 +233,217 @@ export function RoomSidebar(props: {
             {roomBindings.map((b) => {
               const act = actMap.get(b.actorId)
               const needsApproval = act?.phase === 'waiting_local_approval'
-              const dirParts = b.workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/)
-              const dirLabel = dirParts[dirParts.length - 1] || b.workspacePath
-              const phaseLabel = !act || act.phase === 'idle'
-                ? props.t('standbyBadge')
-                : act.phase === 'thinking'
-                  ? props.t('activityThinking')
-                  : act.phase === 'running_tool'
-                    ? props.t('activityRunningTool')
-                    : act.phase === 'waiting_local_approval'
-                      ? props.t('sidebarApprovalBadge')
-                      : props.t('activityBudgetPaused')
-              const phaseTone = needsApproval
-                ? 'warning'
-                : act?.phase === 'budget_paused'
-                  ? 'danger'
-                  : act && act.phase !== 'idle'
-                    ? 'info'
-                    : 'quiet'
-
+              const roleLabel = b.roleSummary || b.agentPreset || 'Standard'
               return (
                 <div
                   key={b.actorId}
                   data-testid={`bound-agent-${b.handle}`}
                   style={{
-                    padding: '10px',
-                    borderRadius: 'var(--dsw-radius-md, 8px)',
+                    padding: '8px',
+                    borderRadius: 'var(--dsw-radius-md, 12px)',
                     border: needsApproval
                       ? '1px solid var(--dsw-alias-state-warn-primary, #d97706)'
-                      : '0.5px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.12))',
+                      : 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
                     background: needsApproval
                       ? 'var(--dsw-alias-state-warn-tertiary, rgba(245, 158, 11, 0.08))'
-                      : 'var(--dsw-alias-bg-layer-1, #ffffff)',
+                      : 'var(--dsw-alias-bg-layer-1)',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '5px',
-                    fontSize: '12px',
+                    gap: '3px',
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
-                    <strong style={{ fontFamily: 'var(--dsw-font-markdown-code-block, ui-monospace, SFMono-Regular, Menlo, monospace)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                    <StateDot state={activityToDotState(act?.phase, props.online)} size={8} />
+                    <span
+                      className="mp-mono"
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 500,
+                        lineHeight: '18px',
+                        color: 'var(--dsw-alias-label-primary)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
                       @{b.handle}
-                    </strong>
-                    {props.online && <Tag tone={phaseTone}>{phaseLabel}</Tag>}
-                  </div>
-                  {b.roleSummary && (
-                    <div style={{ fontSize: '11px', color: 'var(--dsw-alias-label-secondary, #52525b)', lineHeight: 1.4 }}>
-                      {b.roleSummary}
-                    </div>
-                  )}
-                  <div
-                    title={b.workspacePath}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      fontSize: '11px',
-                      color: 'var(--dsw-alias-label-tertiary, #71717a)',
-                      fontFamily: 'var(--dsw-font-markdown-code-block, ui-monospace, SFMono-Regular, Menlo, monospace)',
-                    }}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true" style={{ flexShrink: 0 }}>
-                      <path
-                        d="M2 4.5C2 3.67 2.67 3 3.5 3H6.17C6.57 3 6.95 3.16 7.23 3.44L8.06 4.27C8.34 4.55 8.72 4.7 9.12 4.7H12.5C13.33 4.7 14 5.37 14 6.2V11.5C14 12.33 13.33 13 12.5 13H3.5C2.67 13 2 12.33 2 11.5V4.5Z"
-                        stroke="currentColor"
-                        strokeWidth="1.35"
-                      />
-                    </svg>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{dirLabel}</span>
-                    {b.sharedWorkspace && <Tag tone="warning">{props.t('sharedWorkspaceWarn')}</Tag>}
-                  </div>
-                  <div style={{ display: 'flex', gap: '6px', marginTop: '2px' }}>
+                    </span>
+                    <div style={{ flex: 1 }} />
                     {props.onOpenAgentSession && (
-                      <Button
-                        size="sm"
-                        variant={needsApproval ? 'primary' : 'outline'}
+                      <button
+                        type="button"
                         data-testid={`open-agent-session-${b.handle}`}
                         onClick={() => props.onOpenAgentSession?.(b.actorId)}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          padding: 0,
+                          cursor: 'pointer',
+                          color: needsApproval
+                            ? 'var(--dsw-alias-state-warn-primary, #d97706)'
+                            : 'var(--dsw-alias-state-business-primary)',
+                          fontFamily: 'var(--dsw-font-family)',
+                          fontSize: '11px',
+                          fontWeight: needsApproval ? 600 : 500,
+                          lineHeight: '16px',
+                          whiteSpace: 'nowrap',
+                        }}
                       >
                         {needsApproval ? props.t('approveLocalBtn') : props.t('openSessionBtn')}
-                      </Button>
+                      </button>
                     )}
-                    <Button size="sm" variant="ghost" data-testid={`unbind-agent-${b.handle}`} onClick={() => props.onUnbindAgent(b.actorId)}>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        lineHeight: '16px',
+                        color: 'var(--dsw-alias-label-secondary)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {roleLabel} · {shortPhaseText(act?.phase, props.t)}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`unbind-agent-${b.handle}`}
+                      onClick={() => props.onUnbindAgent(b.actorId)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: 'var(--dsw-alias-label-tertiary)',
+                        fontFamily: 'var(--dsw-font-family)',
+                        fontSize: '11px',
+                        lineHeight: '16px',
+                        flexShrink: 0,
+                      }}
+                    >
                       {props.t('unbindAgentBtn')}
-                    </Button>
+                    </button>
                   </div>
                 </div>
               )
             })}
           </div>
         )}
+
+        {sharedBindings.length > 0 && (
+          <div
+            style={{
+              padding: '8px',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-state-warn-primary)',
+              background: 'var(--dsw-alias-state-warn-tertiary)',
+              color: 'var(--dsw-alias-state-warn-label)',
+              fontSize: '11px',
+              fontWeight: 500,
+              lineHeight: '16px',
+            }}
+          >
+            ⚠ {sharedBindings.map(b => `@${b.handle}`).join(', ')} {props.t('sharedWorkspaceWarn')}
+          </div>
+        )}
+
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid="sidebar-bind-agent-btn"
+          disabled={!props.online}
+          onClick={props.onOpenBindAgent}
+          style={{ width: '100%', justifyContent: 'center' }}
+        >
+          + {props.t('bindAgentBtn')}
+        </Button>
       </section>
 
-      {/* 3. Room Roster Summary */}
+      <div className="mp-hairline-b" style={{ width: '100%' }} />
+
+      {/* 3. Online Roster Summary */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-        <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--dsw-color-text-secondary)', textTransform: 'uppercase' }}>
-          {props.t('membersPreviewTitle')} ({props.room.actors.filter(a => a.enabled).length})
+        <div
+          style={{
+            fontSize: '11px',
+            fontWeight: 500,
+            lineHeight: '16px',
+            color: 'var(--dsw-alias-label-tertiary)',
+            padding: '0 4px',
+          }}
+        >
+          {props.t('membersPreviewTitle')} ({enabledActors.length})
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          {props.room.actors.filter(a => a.enabled).map((actor) => {
-            const isOnline = props.online && (actor.kind === 'resident_agent' || onlineSet.has(actor.nodeId))
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          {enabledActors.map((actor) => {
+            const nodeOnline = props.online && (actor.kind === 'resident_agent' || onlineSet.has(actor.nodeId))
+            const act = actMap.get(actor.actorId)
+            const isSelfHuman = actor.kind === 'human' && actor.nodeId === props.localNodeId
+            const isCaptainHuman = actor.kind === 'human' && actor.nodeId === props.room.room?.captainNodeId
+            const owner = actor.ownerHumanActorId ? actorMap.get(actor.ownerHumanActorId) : undefined
+
+            const dotState = actor.kind === 'human'
+              ? (nodeOnline ? 'done' : 'idle')
+              : activityToDotState(act?.phase, nodeOnline)
+
+            let rightMeta: string
+            if (actor.kind === 'human') {
+              if (isCaptainHuman && isSelfHuman) {
+                rightMeta = `${props.t('roleCaptain')} · ${props.t('youBadge')}`
+              } else if (isCaptainHuman) {
+                rightMeta = props.t('roleCaptain')
+              } else if (isSelfHuman) {
+                rightMeta = `${props.t('roleMember')} · ${props.t('youBadge')}`
+              } else {
+                rightMeta = nodeOnline ? props.t('humanOnlineLabel') : props.t('humanOfflineLabel')
+              }
+            } else {
+              const phaseStr = shortPhaseText(act?.phase, props.t)
+              rightMeta = owner ? `of @${owner.handle} · ${phaseStr}` : phaseStr
+            }
+
+            const isWarn = act?.phase === 'waiting_local_approval'
+
             return (
               <div
                 key={actor.actorId}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--dsw-color-text-primary)' }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '3px 6px',
+                  fontSize: '12px',
+                  minWidth: 0,
+                }}
               >
-                <StateDot state={isOnline ? 'done' : 'idle'} size={8} />
-                <span>@{actor.handle}</span>
-                {actor.kind !== 'human' && <Tag tone="quiet">AI</Tag>}
+                <StateDot state={dotState} size={8} />
+                <span
+                  className="mp-mono"
+                  style={{
+                    fontWeight: 500,
+                    color: 'var(--dsw-alias-label-primary)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  @{actor.handle}
+                </span>
+                <div style={{ flex: 1 }} />
+                <span
+                  style={{
+                    fontSize: '11px',
+                    lineHeight: '16px',
+                    color: isWarn ? 'var(--dsw-alias-state-warn-label)' : 'var(--dsw-alias-label-tertiary)',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  {rightMeta}
+                </span>
               </div>
             )
           })}

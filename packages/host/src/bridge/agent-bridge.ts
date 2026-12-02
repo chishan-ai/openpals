@@ -326,6 +326,7 @@ export class AgentBridge {
     const tracker = observeTurnCausesAndUsage(this.ctx, agent, (deltaTokens) => {
       const utcDay = currentUtcDayString(this.now())
       const nextTotal = this.store.recordTokenUsage(roomId, actorId, deltaTokens, utcDay)
+      this.onBindingsChanged?.()
       const latest = this.store.getPersisted(roomId, actorId)
       if (latest?.dailyTokenLimit !== undefined && nextTotal >= latest.dailyTokenLimit) {
         emitActivity('budget_paused', 'daily token limit reached')

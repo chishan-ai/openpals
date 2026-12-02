@@ -59,12 +59,16 @@ export class BrowserChannel {
 
       if (removedAny) {
         this.prevRoomSummaries = nextMap
-        this.broadcast({
-          kind: 'registry.snapshot',
-          localNodeId: this.manager.identity.nodeId,
-          rooms: [...nextRooms],
-          bindings: [...this.manager.bindings.current],
-          localWorkspaces: this.manager.listLocalWorkspaces(),
+        void this.manager.listAgentPresets().then((agentPresets) => {
+          if (this.closed) return
+          this.broadcast({
+            kind: 'registry.snapshot',
+            localNodeId: this.manager.identity.nodeId,
+            rooms: [...nextRooms],
+            bindings: [...this.manager.bindings.current],
+            localWorkspaces: this.manager.listLocalWorkspaces(),
+            agentPresets,
+          })
         })
         return
       }
@@ -119,6 +123,17 @@ export class BrowserChannel {
       rooms: [...this.manager.rooms.current],
       bindings: [...this.manager.bindings.current],
       localWorkspaces: this.manager.listLocalWorkspaces(),
+    })
+    void this.manager.listAgentPresets().then((agentPresets) => {
+      if (this.closed || !this.clients.has(state)) return
+      this.send(ws, {
+        kind: 'registry.snapshot',
+        localNodeId: this.manager.identity.nodeId,
+        rooms: [...this.manager.rooms.current],
+        bindings: [...this.manager.bindings.current],
+        localWorkspaces: this.manager.listLocalWorkspaces(),
+        agentPresets,
+      })
     })
 
     ws.on('message', (raw) => {
@@ -304,11 +319,16 @@ export class BrowserChannel {
 
       case 'registry.invite_create':
         await this.replyRegistry(ws, frame.reqId, async () => {
-          const invite = await this.manager.createInvite(frame.roomId, {
+          return await this.manager.createInviteWithMeta(frame.roomId, {
             ...(frame.maxUses === undefined ? {} : { maxUses: frame.maxUses }),
             ...(frame.ttlHours === undefined ? {} : { ttlHours: frame.ttlHours }),
           })
-          return { invite }
+        })
+        return
+
+      case 'registry.invite_status':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          return { status: this.manager.getInviteStatus(frame.roomId) }
         })
         return
 

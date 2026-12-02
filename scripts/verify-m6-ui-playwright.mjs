@@ -145,18 +145,20 @@ async function main() {
     await page.keyboard.press('Escape')
     await page.getByTestId('room-header-name').waitFor({ state: 'visible' })
 
-    // 3. Host Room 2 via RoomRail & switch back to Room 1
-    await page.getByTestId('room-rail-host-btn').click()
+    // 3. Host Room 2 via RoomSwitcher & switch back to Room 1
+    await page.getByTestId('room-switcher-trigger').click()
+    await page.getByTestId('room-switcher-host-btn').click()
     await page.getByTestId('host-room-name-input').fill('前端体验室')
     await page.getByTestId('host-dialog-confirm').click()
     await page.getByTestId('invite-uri-display').waitFor({ state: 'visible' })
     await page.keyboard.press('Escape')
 
-    const railItems = page.locator('[data-testid^="room-rail-item-"]')
-    if ((await railItems.count()) !== 2) {
-      throw new Error(`Expected 2 rooms in RoomRail, got ${await railItems.count()}`)
+    await page.getByTestId('room-switcher-trigger').click()
+    const switcherItems = page.locator('[data-testid^="room-switcher-item-"]')
+    if ((await switcherItems.count()) !== 2) {
+      throw new Error(`Expected 2 rooms in RoomSwitcher, got ${await switcherItems.count()}`)
     }
-    await railItems.first().click()
+    await switcherItems.first().click()
 
     // 4. Create channel `#api`, send message, start Thread & mark resolved
     await page.getByTestId('new-channel-input').fill('api')
@@ -215,6 +217,14 @@ async function main() {
     await openSessBtn.waitFor({ state: 'visible', timeout: 10_000 })
     if (process.env.CAPTURE_UI_DIR) {
       await page.screenshot({ path: join(process.env.CAPTURE_UI_DIR, 'live-sidebar.png') })
+    }
+    if (process.env.SCREENSHOT_OUT_DIR) {
+      mkdirSync(process.env.SCREENSHOT_OUT_DIR, { recursive: true })
+      await page.screenshot({ path: join(process.env.SCREENSHOT_OUT_DIR, 'workspace-light.png') })
+      await page.evaluate(() => document.body.setAttribute('data-ds-dark-theme', '1'))
+      await page.waitForTimeout(120)
+      await page.screenshot({ path: join(process.env.SCREENSHOT_OUT_DIR, 'workspace-dark.png') })
+      await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
     }
     await openSessBtn.click()
     // After `uiWorkspace.openSession`, main panel switches away from `multiplayer-workspace-page` to conversation!

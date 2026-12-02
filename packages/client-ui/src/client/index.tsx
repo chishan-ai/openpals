@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -7,12 +8,11 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId } from 'openpals-protocol'
+import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId, type TaskId } from 'openpals-protocol'
 import { ChannelView } from './components/ChannelView.js'
 import { EmptyState } from './components/EmptyState.js'
 import { MemberPanel } from './components/MemberPanel.js'
 import { RoomHeader } from './components/RoomHeader.js'
-import { RoomRail } from './components/RoomRail.js'
 import { RoomSidebar } from './components/RoomSidebar.js'
 import { TaskBoard } from './components/TaskBoard.js'
 import { ThreadPane } from './components/ThreadPane.js'
@@ -20,6 +20,7 @@ import { RoomDialogs } from './dialogs/RoomDialogs.js'
 import { en, zh, type MultiplayerLocaleKey } from './i18n.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
 import { suggestAgentHandle } from './dialogs/BindAgentDialog.js'
+import { installMultiplayerStyles } from './styles.js'
 
 export { ClientRoomModel, suggestAgentHandle, type ClientRoomUiSnapshot, type MultiplayerLocaleKey }
 
@@ -70,6 +71,9 @@ type WorkspaceProps = PropsRuntime<'main'> & InjectFace<WorkspaceInjected> & Pro
 
 function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: WorkspaceProps) {
   const state = useRoomState(s => s)
+  const [creatingTaskOpen, setCreatingTaskOpen] = useState(false)
+  const [highlightedTaskId, setHighlightedTaskId] = useState<TaskId | null>(null)
+
   const uiWorkspace = getUiWorkspace()
   const activeSummary = state.rooms.find(r => r.roomId === state.activeRoomId)
   const activeRoom = state.activeRoom
@@ -85,6 +89,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
   const draftRootMessage = !activeThread && state.draftThreadRootMessageId
     ? channelMessages.find(m => m.messageId === state.draftThreadRootMessageId)
     : undefined
+  const threadPaneOpen = Boolean(activeThread || draftRootMessage)
 
   const handleStartReplyThread = (rootMessageId: MessageId) => {
     const existing = activeRoom?.threads.find(th => th.rootMessageId === rootMessageId)
@@ -95,31 +100,29 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
     model.startDraftThread(rootMessageId)
   }
 
+  const handleSelectTaskFromMessage = (taskId: TaskId) => {
+    model.openInspectorTab('tasks')
+    setHighlightedTaskId(taskId)
+  }
+
+  const inspectorTaskCount = activeRoom?.tasks.filter(tk => tk.status !== 'deleted').length ?? 0
+  const inspectorMemberCount = activeRoom?.actors.filter(a => a.enabled).length ?? 0
+
   return (
-    <div
-      data-testid="multiplayer-workspace-page"
-      style={{
-        width: '100%',
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        color: 'var(--dsw-color-text-primary)',
-        background: 'var(--dsw-color-bg-primary)',
-        overflow: 'hidden',
-      }}
-    >
+    <div data-testid="multiplayer-workspace-page" className="mp-root">
       {state.lastError && (
         <div
           data-testid="multiplayer-error-banner"
+          className="mp-hairline-b"
           style={{
             padding: '6px 16px',
-            background: 'var(--dsw-color-bg-secondary)',
-            borderBottom: '1px solid var(--dsw-color-border-subtle)',
-            color: 'var(--dsw-color-text-danger, #dc2626)',
+            background: 'var(--mp-error-surface)',
+            color: 'var(--dsw-alias-state-error-primary)',
             fontSize: '12px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            flexShrink: 0,
           }}
         >
           <span>{state.lastError}</span>
@@ -129,132 +132,249 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
         </div>
       )}
 
-      <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-        <RoomRail
+      {!activeSummary || !activeRoom ? (
+        <EmptyState
           rooms={state.rooms}
-          activeRoomId={state.activeRoomId}
           onSelectRoom={id => model.selectRoom(id)}
           onOpenHost={() => model.openDialog({ kind: 'host' })}
+          onOpenQuickTunnelHost={() =>
+            model.openDialog({
+              kind: 'host',
+              initialMode: 'tunnel',
+              initialName: t('defaultQuickRoomName'),
+            })}
           onOpenJoin={() => model.openDialog({ kind: 'join' })}
           t={t}
         />
-
-        {!activeSummary || !activeRoom ? (
-          <EmptyState
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {/* Column 2: RoomSidebar (with integrated top RoomSwitcher) */}
+          <RoomSidebar
+            rooms={state.rooms}
+            activeSummary={activeSummary}
+            roomId={activeSummary.roomId}
+            room={activeRoom}
+            localNodeId={state.localNodeId}
+            activeChannelId={channelId}
+            channelUnread={state.channelUnreadByRoom[activeSummary.roomId] ?? {}}
+            bindings={state.bindings}
+            online={online}
+            compact={threadPaneOpen}
+            onSelectRoom={id => model.selectRoom(id)}
             onOpenHost={() => model.openDialog({ kind: 'host' })}
-            onOpenQuickTunnelHost={() =>
-              model.openDialog({
-                kind: 'host',
-                initialMode: 'tunnel',
-                initialName: t('defaultQuickRoomName'),
-              })}
             onOpenJoin={() => model.openDialog({ kind: 'join' })}
+            onLeaveOrStop={() => void model.leaveOrStopRoom(activeSummary.roomId)}
+            onSelectChannel={cid => model.selectChannel(cid)}
+            onCreateChannel={name => model.createChannel(name)}
+            onOpenBindAgent={() => model.openDialog({ kind: 'bind_agent', roomId: activeSummary.roomId })}
+            onUnbindAgent={actorId => void model.unbindAgent(activeSummary.roomId, actorId)}
+            onOpenAgentSession={
+              uiWorkspace
+                ? (actorId) => {
+                    void model.ensureAgentSession(activeSummary.roomId, actorId).then((sid) => {
+                      getUiWorkspace()?.openSession(sid)
+                    })
+                  }
+                : undefined
+            }
             t={t}
           />
-        ) : (
+
+          {/* Column 3: RoomMain (RoomHeader + ChannelView) */}
           <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
             <RoomHeader
               summary={activeSummary}
+              channelName={channelName}
+              lastAppliedSeq={activeRoom.lastAppliedSeq}
               inspectorTab={state.inspectorTab}
+              searchQuery={state.searchQuery}
+              searchResults={state.searchResults}
+              searchBusy={state.searchBusy}
+              actors={activeRoom.actors}
+              channels={activeRoom.channels}
+              onSearch={q => model.searchMessages(q)}
+              onClearSearch={() => model.clearSearch()}
+              onJumpToMessage={(cid, tid) => {
+                model.selectChannel(cid)
+                if (tid) model.selectThread(tid)
+              }}
               onOpenInvite={() => model.openDialog({ kind: 'invite', roomId: activeSummary.roomId })}
               onOpenPairing={() => model.openDialog({ kind: 'pairing', roomId: activeSummary.roomId })}
               onLeaveOrStop={() => void model.leaveOrStopRoom(activeSummary.roomId)}
               onResumeHosting={() => void model.resumeHostingRoom(activeSummary)}
-              onToggleInspector={tab => model.setInspectorTab(tab)}
+              onOpenInspector={tab => model.openInspectorTab(tab)}
               t={t}
             />
 
-            <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-              <RoomSidebar
-                roomId={activeSummary.roomId}
-                room={activeRoom}
-                activeChannelId={channelId}
-                bindings={state.bindings}
-                online={online}
-                onSelectChannel={cid => model.selectChannel(cid)}
-                onCreateChannel={name => model.createChannel(name)}
-                onOpenBindAgent={() => model.openDialog({ kind: 'bind_agent', roomId: activeSummary.roomId })}
-                onUnbindAgent={actorId => void model.unbindAgent(activeSummary.roomId, actorId)}
-                onOpenAgentSession={
-                  uiWorkspace
-                    ? (actorId) => {
-                        void model.ensureAgentSession(activeSummary.roomId, actorId).then((sid) => {
-                          getUiWorkspace()?.openSession(sid)
-                        })
-                      }
-                    : undefined
-                }
-                t={t}
-              />
+            <ChannelView
+              channelId={channelId}
+              channelName={channelName}
+              captainNodeId={activeRoom.room?.captainNodeId}
+              onlineNodeIds={activeRoom.onlineNodeIds}
+              activeThreadId={state.activeThreadId}
+              messages={channelMessages}
+              threads={activeRoom.threads}
+              tasks={activeRoom.tasks}
+              actors={activeRoom.actors}
+              activities={activeRoom.agentActivities}
+              online={online}
+              onSendMessage={(bodyMd, blocks) => model.sendMessage({ channelId, bodyMd, blocks })}
+              onOpenThread={tid => model.selectThread(tid)}
+              onStartReplyThread={handleStartReplyThread}
+              onSelectTask={handleSelectTaskFromMessage}
+              onQuickNewTask={() => {
+                model.openInspectorTab('tasks')
+                setCreatingTaskOpen(true)
+              }}
+              t={t}
+            />
+          </div>
 
-              <ChannelView
-                channelId={channelId}
-                channelName={channelName}
-                messages={channelMessages}
-                threads={activeRoom.threads}
-                actors={activeRoom.actors}
-                activities={activeRoom.agentActivities}
-                online={online}
-                onSendMessage={bodyMd => model.sendMessage({ channelId, bodyMd })}
-                onOpenThread={tid => model.selectThread(tid)}
-                onStartReplyThread={handleStartReplyThread}
-                t={t}
-              />
+          {/* Optional Column 4: ThreadPane */}
+          {threadPaneOpen && (
+            <ThreadPane
+              thread={activeThread}
+              draftRootMessage={draftRootMessage}
+              messages={channelMessages}
+              tasks={activeRoom.tasks}
+              activities={activeRoom.agentActivities}
+              actors={activeRoom.actors}
+              online={online}
+              onReply={bodyMd =>
+                activeThread
+                  ? model.sendMessage({ channelId, threadId: activeThread.threadId, bodyMd })
+                  : model.sendMessage({ channelId, replyToMessageId: draftRootMessage!.messageId, bodyMd })
+              }
+              onToggleStatus={activeThread ? next => model.setThreadStatus(activeThread.threadId, next) : undefined}
+              onSelectTask={handleSelectTaskFromMessage}
+              onClose={() => model.selectThread(null)}
+              t={t}
+            />
+          )}
 
-              {(activeThread || draftRootMessage) && (
-                <ThreadPane
-                  thread={activeThread}
-                  draftRootMessage={draftRootMessage}
-                  messages={channelMessages}
-                  actors={activeRoom.actors}
-                  online={online}
-                  onReply={bodyMd =>
-                    activeThread
-                      ? model.sendMessage({ channelId, threadId: activeThread.threadId, bodyMd })
-                      : model.sendMessage({ channelId, replyToMessageId: draftRootMessage!.messageId, bodyMd })
-                  }
-                  onToggleStatus={activeThread ? next => model.setThreadStatus(activeThread.threadId, next) : undefined}
-                  onClose={() => model.selectThread(null)}
-                  t={t}
-                />
-              )}
+          {/* Column 4/5: Unified RoomInspector (2 tabs in P1: Tasks & Members) */}
+          {state.inspectorTab !== null && (
+            <aside
+              data-testid="room-inspector"
+              className="mp-hairline-l"
+              style={{
+                width: state.inspectorTab === 'tasks' ? (threadPaneOpen ? '400px' : '460px') : '360px',
+                flexShrink: 0,
+                background: 'var(--dsw-alias-card-fill)',
+                display: 'flex',
+                flexDirection: 'column',
+                height: '100%',
+              }}
+            >
+              <div
+                className="mp-hairline-b"
+                style={{
+                  height: '52px',
+                  padding: '0 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  flexShrink: 0,
+                }}
+              >
+                <div role="tablist" className="mp-segmented-track">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.inspectorTab === 'tasks'}
+                    className="mp-segmented-item"
+                    data-active={state.inspectorTab === 'tasks' ? 'true' : 'false'}
+                    data-testid="toggle-tasks-btn"
+                    onClick={() => model.openInspectorTab('tasks')}
+                  >
+                    {t('inspectorToggleTasks')}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.inspectorTab === 'members'}
+                    className="mp-segmented-item"
+                    data-active={state.inspectorTab === 'members' ? 'true' : 'false'}
+                    data-testid="toggle-members-btn"
+                    onClick={() => model.openInspectorTab('members')}
+                  >
+                    {t('inspectorToggleMembers')}
+                  </button>
+                  {/* TODO(P2.2): Add 3rd segment 'memory' (共享记忆 / MemoryPanel) when shared memory UI is prioritized */}
+                </div>
 
-              {state.inspectorTab === 'tasks' && (
+                <span
+                  className="mp-mono"
+                  style={{ fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' }}
+                >
+                  {state.inspectorTab === 'tasks' ? inspectorTaskCount : inspectorMemberCount}
+                </span>
+
+                <div style={{ flex: 1 }} />
+
+                {state.inspectorTab === 'tasks' && online && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="task-new-toggle-btn"
+                    onClick={() => setCreatingTaskOpen(v => !v)}
+                  >
+                    {t('newTaskBtn')}
+                  </Button>
+                )}
+
+                <button
+                  type="button"
+                  className="mp-icon-close-btn"
+                  data-testid="inspector-collapse-btn"
+                  aria-label={t('closeDialogLabel')}
+                  onClick={() => model.setInspectorTab(null)}
+                >
+                  ×
+                </button>
+              </div>
+
+              {state.inspectorTab === 'tasks' ? (
                 <TaskBoard
                   tasks={activeRoom.tasks}
                   taskDeps={activeRoom.taskDeps}
                   actors={activeRoom.actors}
                   online={online}
+                  creatingOpen={creatingTaskOpen}
+                  highlightedTaskId={highlightedTaskId}
+                  onSetCreatingOpen={setCreatingTaskOpen}
                   onCreateTask={input => model.createTask(input)}
                   onTransitionTask={(taskId, rev, tr) => model.transitionTask(taskId, rev, tr)}
-                  onClose={() => model.setInspectorTab(null)}
                   t={t}
                 />
-              )}
-
-              {state.inspectorTab === 'members' && (
+              ) : (
                 <MemberPanel
+                  roomId={activeSummary.roomId}
                   nodes={activeRoom.nodes}
                   actors={activeRoom.actors}
+                  bindings={state.bindings}
                   onlineNodeIds={activeRoom.onlineNodeIds}
                   activities={activeRoom.agentActivities}
                   localNodeId={state.localNodeId}
                   isCaptain={activeSummary.role === 'captain'}
                   online={online}
                   onKickNode={nodeId => model.kickNode(activeSummary.roomId, nodeId)}
-                  onClose={() => model.setInspectorTab(null)}
                   t={t}
                 />
               )}
-            </div>
-          </div>
-        )}
-      </div>
+            </aside>
+          )}
+        </div>
+      )}
 
       <RoomDialogs
         dialog={state.dialog}
         rooms={state.rooms}
+        activeRoom={activeRoom}
         localWorkspaces={state.localWorkspaces}
+        agentPresets={state.agentPresets}
+        inviteStatusByRoom={state.inviteStatusByRoom}
+        latestTicketByRoom={state.latestTicketByRoom}
         ownerHandle={model.findLocalHumanActor()?.handle}
         existingHandles={new Set([
           ...(activeRoom?.actors.filter(a => a.enabled).map(a => a.handle) ?? []),
@@ -283,6 +403,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
 export const inject = ['slots', 'locale', 'connection']
 
 export function apply(ctx: ClientContext): void {
+  ctx.effect(() => installMultiplayerStyles(), 'multiplayer-ui: styles')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'multiplayer-ui: dictionaries')
   const t = ctx.locale.bind(NS)
   const connection = (ctx as ClientContext & { readonly connection: ConnectionHandle }).connection

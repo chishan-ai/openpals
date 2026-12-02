@@ -209,7 +209,13 @@ export class AgentBindingsStore {
     return shared
   }
 
-  private toPublicView(item: PersistedAgentBinding, sharedCanonicalPaths: ReadonlySet<string>): LocalAgentBinding {
+  private toPublicView(
+    item: PersistedAgentBinding,
+    sharedCanonicalPaths: ReadonlySet<string>,
+    nowMs = Date.now(),
+  ): LocalAgentBinding {
+    const todayUtc = new Date(nowMs).toISOString().slice(0, 10)
+    const tokensUsedToday = item.budgetDayUtc === todayUtc ? item.tokensUsedToday : 0
     return {
       roomId: item.roomId,
       actorId: item.actorId,
@@ -220,6 +226,7 @@ export class AgentBindingsStore {
       workspacePath: item.workspacePath,
       ...(item.agentPreset === undefined ? {} : { agentPreset: item.agentPreset }),
       ...(item.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: item.dailyTokenLimit }),
+      tokensUsedToday,
       sharedWorkspace: sharedCanonicalPaths.has(canonicalWorkspacePath(item.workspacePath)),
     }
   }

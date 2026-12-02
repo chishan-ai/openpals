@@ -211,8 +211,33 @@ export const PendingPairingViewSchema = z.object({
   displayName: z.string().min(1).max(80),
   sas: z.string().regex(/^\d{6}$/),
   expiresAt: z.number().int().nonnegative(),
+  publicKeyFp: z.string().min(8).max(128).optional(),
 })
 export type PendingPairingView = z.infer<typeof PendingPairingViewSchema>
+
+export const InviteTicketSummarySchema = z.object({
+  ticketId: z.string().min(1).max(80).optional(),
+  maxUses: z.number().int().positive(),
+  usedCount: z.number().int().nonnegative(),
+  expiresAt: z.number().int().nonnegative(),
+})
+export type InviteTicketSummary = z.infer<typeof InviteTicketSummarySchema>
+
+export const InviteStatusViewSchema = z.object({
+  openTicketCount: z.number().int().nonnegative(),
+  totalMaxUses: z.number().int().nonnegative(),
+  totalUsedCount: z.number().int().nonnegative(),
+  latestExpiresAt: z.number().int().nonnegative().optional(),
+})
+export type InviteStatusView = z.infer<typeof InviteStatusViewSchema>
+
+export const AgentPresetOptionSchema = z.object({
+  id: z.string().min(1).max(120),
+  name: z.string().min(1).max(120),
+  description: z.string().max(500).optional(),
+  isDefault: z.boolean().optional(),
+})
+export type AgentPresetOption = z.infer<typeof AgentPresetOptionSchema>
 
 export const LocalRoomSummarySchema = z.object({
   roomId: RoomIdSchema,
@@ -244,6 +269,7 @@ export const LocalAgentBindingSchema = z.object({
   workspacePath: z.string().min(1),
   agentPreset: z.string().min(1).optional(),
   dailyTokenLimit: z.number().int().positive().optional(),
+  tokensUsedToday: z.number().int().nonnegative().optional(),
   sharedWorkspace: z.boolean(),
 })
 export type LocalAgentBinding = z.infer<typeof LocalAgentBindingSchema>
