@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:e2e:web": "node ./scripts/verify-p0-e2e.mjs",
     "test:e2e:electron": "node ./scripts/verify-p0-electron.mjs",
-    "release:npm": "pnpm run build && pnpm -r publish --access public --no-git-checks"
+    "release:npm": "pnpm run build && all_proxy=\"\" ALL_PROXY=\"\" pnpm -r publish --access public --no-git-checks --registry https://registry.npmjs.org/"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
