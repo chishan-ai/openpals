@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Input, Modal, SegmentedTabs, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Input, Modal, StateDot, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   AgentPresetOption,
   Handle,
@@ -143,6 +143,7 @@ export function RoomDialogs(props: {
   return (
     <InviteDialog
       roomId={dialog.roomId}
+      roomName={props.rooms.find(r => r.roomId === dialog.roomId)?.roomName}
       initialInvite={dialog.latestInvite}
       activeRoom={props.activeRoom?.roomId === dialog.roomId ? props.activeRoom : null}
       inviteStatus={props.inviteStatusByRoom[dialog.roomId]}
@@ -163,15 +164,14 @@ function HostRoomDialog(props: {
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [name, setName] = useState(props.initialName ?? '')
-  const [mode, setMode] = useState<InviteMode>(props.initialMode ?? 'direct')
-  const [relayUrl, setRelayUrl] = useState('')
+  const mode: InviteMode = props.initialMode ?? 'tunnel'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [elapsedMs, setElapsedMs] = useState(0)
   const composingRef = useRef(false)
   const lastCompositionEndRef = useRef(0)
 
-  const canSubmit = name.trim().length > 0 && (mode !== 'relay' || relayUrl.trim().length > 0) && !busy
+  const canSubmit = name.trim().length > 0 && !busy
 
   useEffect(() => {
     if (!busy) {
@@ -193,7 +193,6 @@ function HostRoomDialog(props: {
       await props.onSubmit({
         name: name.trim(),
         mode,
-        ...(mode === 'relay' ? { relayUrl: relayUrl.trim() } : {}),
       })
     } catch (err) {
       setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
@@ -211,27 +210,6 @@ function HostRoomDialog(props: {
     return Math.min(92, 72 + Math.round(20 * (1 - Math.exp(-extraSec / 6))))
   })()
 
-  const modeBadgeLabel =
-    mode === 'tunnel' ? props.t('modeTunnel') : mode === 'relay' ? props.t('modeRelay') : props.t('modeDirect')
-  const edgeLabel =
-    mode === 'tunnel'
-      ? props.t('hostingTunnelEdgeLabel')
-      : mode === 'relay'
-        ? props.t('hostingRelayEdgeLabel')
-        : props.t('hostingDirectEdgeLabel')
-  const edgeSub =
-    mode === 'tunnel'
-      ? props.t('hostingTunnelEdgeSub')
-      : mode === 'relay'
-        ? props.t('hostingRelayEdgeSub')
-        : props.t('hostingDirectEdgeSub')
-  const heroCaption =
-    mode === 'tunnel'
-      ? props.t('hostingTunnelHeroCaption')
-      : mode === 'relay'
-        ? props.t('hostingRelayHeroCaption')
-        : props.t('hostingDirectHeroCaption')
-
   const provisioningSteps = [
     {
       title: props.t('hostingStep1Title'),
@@ -240,18 +218,8 @@ function HostRoomDialog(props: {
       statusText: activeStep > 0 ? props.t('hostingStatusDone') : props.t('hostingStatusActive'),
     },
     {
-      title:
-        mode === 'tunnel'
-          ? props.t('hostingStep2TunnelTitle')
-          : mode === 'relay'
-            ? props.t('hostingStep2RelayTitle')
-            : props.t('hostingStep2DirectTitle'),
-      sub:
-        mode === 'tunnel'
-          ? props.t('hostingStep2TunnelSub')
-          : mode === 'relay'
-            ? props.t('hostingStep2RelaySub')
-            : props.t('hostingStep2DirectSub'),
+      title: props.t('hostingStep2TunnelTitle'),
+      sub: props.t('hostingStep2TunnelSub'),
       state: activeStep > 1 ? ('done' as const) : activeStep === 1 ? ('active' as const) : ('pending' as const),
       statusText:
         activeStep > 1
@@ -278,11 +246,6 @@ function HostRoomDialog(props: {
     >
       <ModalHeaderRow
         title={busy ? props.t('hostingDialogTitle') : props.t('hostDialogTitle')}
-        badge={
-          busy
-            ? <Tag tone="info">{modeBadgeLabel}</Tag>
-            : <Tag tone="success">E2EE</Tag>
-        }
         closeLabel={props.t('closeDialogLabel')}
         onClose={props.onClose}
       />
@@ -292,15 +255,12 @@ function HostRoomDialog(props: {
           data-testid="host-provisioning-view"
           style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}
         >
-          {/* Animated Tunnel Visual Hero */}
+          {/* Animated Connection Visual Hero */}
           <div className="mp-provision-hero">
             <div className="mp-provision-diagram">
               <div className="mp-provision-node mp-provision-node--local">
                 <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)', lineHeight: '16px' }}>
                   {props.t('hostingLocalNodeLabel')}
-                </span>
-                <span className="mp-mono" style={{ fontSize: '9.5px', color: 'var(--dsw-alias-state-business-primary, #4A6CF7)', lineHeight: '12px' }}>
-                  {props.t('hostingLocalNodeSub')}
                 </span>
               </div>
 
@@ -323,10 +283,7 @@ function HostRoomDialog(props: {
 
               <div className="mp-provision-node mp-provision-node--edge">
                 <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)', lineHeight: '16px' }}>
-                  {edgeLabel}
-                </span>
-                <span className="mp-mono" style={{ fontSize: '9.5px', color: 'var(--dsw-alias-state-success-primary, #10B981)', lineHeight: '12px' }}>
-                  {edgeSub}
+                  {props.t('hostingTunnelEdgeLabel')}
                 </span>
               </div>
             </div>
@@ -334,26 +291,16 @@ function HostRoomDialog(props: {
             <div style={{ fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', textAlign: 'center', lineHeight: '16px' }}>
               <strong style={{ fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}>「{name.trim()}」</strong>
               {' · '}
-              {heroCaption}
+              {props.t('hostingTunnelHeroCaption')}
             </div>
           </div>
 
-          {/* Progress Bar */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-              <span style={{ fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-                {props.t('hostingProgressLabel')}
-              </span>
-              <span className="mp-mono" style={{ fontSize: '11px', fontWeight: 500, color: 'var(--dsw-alias-state-business-primary, #4A6CF7)' }}>
-                {`${Math.min(activeStep + 1, 3)} / 3`}
-              </span>
-            </div>
-            <div className="mp-progress-track">
-              <div className="mp-provision-prog-fill" style={{ width: `${progressPct}%` }} />
-            </div>
+          {/* Smooth Progress Bar */}
+          <div className="mp-progress-track">
+            <div className="mp-provision-prog-fill" style={{ width: `${progressPct}%` }} />
           </div>
 
-          {/* 3-Step Live Checklist */}
+          {/* 3-Step Human-Friendly Checklist */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {provisioningSteps.map((step, idx) => (
               <div
@@ -418,15 +365,18 @@ function HostRoomDialog(props: {
           </div>
         </div>
       ) : (
-        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
             <span>{props.t('roomNameLabel')}</span>
             <Input
               data-testid="host-room-name-input"
               data-modal-autofocus
               value={name}
               placeholder={props.t('roomNamePlaceholder')}
-              onChange={e => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value)
+                if (error) setError(null)
+              }}
               onCompositionStart={() => {
                 composingRef.current = true
               }}
@@ -448,73 +398,27 @@ function HostRoomDialog(props: {
             />
           </label>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-            <span>{props.t('networkModeLabel')}</span>
-            <SegmentedTabs
-              size="sm"
-              label={props.t('networkModeLabel')}
-              value={mode}
-              onChange={(v) => {
-                setMode(v)
-                setError(null)
-              }}
-              items={[
-                { value: 'direct', label: props.t('modeDirect'), id: 'tab-mode-direct', panelId: 'panel-mode-direct' },
-                { value: 'tunnel', label: props.t('modeTunnel'), id: 'tab-mode-tunnel', panelId: 'panel-mode-tunnel' },
-                { value: 'relay', label: props.t('modeRelay'), id: 'tab-mode-relay', panelId: 'panel-mode-relay' },
-              ]}
-            />
-          </div>
-
-          {mode === 'tunnel' && (
-            <div
-              data-testid="host-tunnel-hint"
-              style={{
-                padding: '10px 12px',
-                borderRadius: '10px',
-                background: 'var(--dsw-alias-bg-module-platform)',
-                border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '5px',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}>
-                  {props.t('modeTunnelTitle')}
-                </span>
-                <Tag tone="info">{props.t('modeTunnelEtaBadge')}</Tag>
-              </div>
-              <div style={{ color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.5 }}>
-                {props.t('modeTunnelHint')}
-              </div>
-            </div>
-          )}
-
-          {mode === 'relay' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-                <span>{props.t('relayUrlLabel')}</span>
-                <Input
-                  data-testid="host-relay-url-input"
-                  value={relayUrl}
-                  placeholder={props.t('relayUrlPlaceholder')}
-                  onChange={e => setRelayUrl(e.target.value)}
-                />
-              </label>
-              <div style={{ fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)', lineHeight: 1.4 }}>
-                {props.t('modeRelayHint')}
-              </div>
-            </div>
-          )}
-
-          <div style={{ fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
-            {props.t('hostDialogDesc')}
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: '10px',
+              background: 'var(--dsw-alias-bg-module-platform)',
+              border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              fontSize: '12px',
+              lineHeight: '18px',
+              color: 'var(--dsw-alias-label-secondary)',
+            }}
+          >
+            <StateDot state="done" size={8} />
+            <span>{props.t('hostDialogDesc')}</span>
           </div>
 
           <DialogErrorBox message={error} />
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '6px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '4px' }}>
             <Button variant="ghost" onClick={props.onClose}>
               {props.t('cancelBtn')}
             </Button>
@@ -637,6 +541,7 @@ function JoinRoomDialog(props: {
 
 function InviteDialog(props: {
   readonly roomId: RoomId
+  readonly roomName?: string
   readonly initialInvite?: string
   readonly activeRoom: ActiveRoomViewState | null
   readonly inviteStatus?: InviteStatusView
@@ -717,36 +622,98 @@ function InviteDialog(props: {
     }
   }
 
+  const isFreshReady = Boolean(props.initialInvite && invite)
+  const readyHeading = props.roomName
+    ? `「${props.roomName}」${props.t('inviteReadyHeadingSuffix')}`
+    : props.t('inviteReadyTitle')
+
   return (
     <Modal
       open
       headless
       onClose={props.onClose}
-      title={props.t('inviteDialogTitle')}
+      title={isFreshReady ? props.t('inviteReadyTitle') : props.t('inviteDialogTitle')}
       className="mp-modal"
     >
       <ModalHeaderRow
-        title={props.t('inviteDialogTitle')}
-        badge={<Tag tone="success">E2EE</Tag>}
+        title={isFreshReady ? props.t('inviteReadyTitle') : props.t('inviteDialogTitle')}
+        badge={isFreshReady ? undefined : <Tag tone="success">E2EE</Tag>}
         closeLabel={props.t('closeDialogLabel')}
         onClose={props.onClose}
       />
 
-      <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {props.initialInvite && invite && (
-          <div className="mp-ready-banner" data-testid="invite-ready-banner">
-            <div className="mp-ready-check" aria-hidden="true">✓</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-              <span style={{ fontSize: '13.5px', fontWeight: 600, lineHeight: '19px', color: 'var(--dsw-alias-label-primary)' }}>
-                {props.t('inviteReadyTitle')}
-              </span>
-              <span style={{ fontSize: '11.5px', lineHeight: '16px', color: 'var(--dsw-alias-label-secondary)' }}>
-                {props.t('inviteReadySub')}
-              </span>
+      {isFreshReady ? (
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div
+            className="mp-ready-banner"
+            data-testid="invite-ready-banner"
+            style={{
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              padding: '20px 16px',
+              gap: '8px',
+            }}
+          >
+            <div className="mp-ready-check" style={{ width: '38px', height: '38px', fontSize: '17px' }} aria-hidden="true">
+              ✓
+            </div>
+            <span style={{ fontSize: '15px', fontWeight: 500, lineHeight: '22px', color: 'var(--dsw-alias-label-primary)' }}>
+              {readyHeading}
+            </span>
+            <span style={{ fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' }}>
+              {props.t('inviteReadySub')}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+              {props.t('inviteLinkLabel')}
+            </span>
+            <div
+              style={{
+                padding: '8px 10px',
+                borderRadius: '10px',
+                border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l3)',
+                background: 'var(--dsw-alias-bg-module-platform)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <code
+                data-testid="invite-uri-display"
+                className="mp-mono"
+                style={{
+                  fontSize: '11px',
+                  lineHeight: '16px',
+                  color: 'var(--dsw-alias-label-primary)',
+                  wordBreak: 'break-all',
+                  flex: 1,
+                }}
+              >
+                {invite}
+              </code>
+              <Button
+                size="sm"
+                variant={copied ? 'ghost' : 'outline'}
+                data-testid="copy-invite-btn"
+                onClick={() => void handleCopy()}
+              >
+                {copied ? props.t('copiedBtn') : props.t('copyLinkBtn')}
+              </Button>
             </div>
           </div>
-        )}
 
+          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '4px' }}>
+            <Button variant="primary" data-testid="invite-enter-room-btn" onClick={props.onClose}>
+              {props.t('enterRoomBtn')}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
           <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
             {props.t('inviteCurrentUriLabel')}
@@ -889,7 +856,8 @@ function InviteDialog(props: {
             {props.t('revokeInvitesBtn')}
           </button>
         </div>
-      </div>
+        </div>
+      )}
     </Modal>
   )
 }

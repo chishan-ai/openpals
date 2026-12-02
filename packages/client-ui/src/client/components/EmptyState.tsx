@@ -1,30 +1,15 @@
-import { useState } from 'react'
-import { Button, StateDot, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { LocalRoomSummary, RoomId } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
 import { connectionToDotState } from '../styles.js'
-
-const CAPTAIN_CLI_CMD = 'npx openpals host --name my-room --tunnel'
-const PEER_CLI_CMD = 'npx openpals join'
 
 export function EmptyState(props: {
   readonly rooms: readonly LocalRoomSummary[]
   readonly onSelectRoom: (roomId: RoomId) => void
   readonly onOpenHost: () => void
-  readonly onOpenQuickTunnelHost?: () => void
   readonly onOpenJoin: () => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
-  const [copiedKey, setCopiedKey] = useState<'captain' | 'peer' | null>(null)
-
-  const handleCopy = async (key: 'captain' | 'peer', cmd: string) => {
-    await writeClipboard(cmd)
-    setCopiedKey(key)
-    setTimeout(() => {
-      setCopiedKey(prev => (prev === key ? null : prev))
-    }, 1800)
-  }
-
   return (
     <div
       data-testid="room-empty-state"
@@ -36,16 +21,16 @@ export function EmptyState(props: {
         alignItems: 'center',
         justifyContent: 'center',
         padding: '44px 32px',
-        gap: '26px',
+        gap: '28px',
         background: 'var(--dsw-alias-bg-base)',
       }}
     >
-      {/* 56x56 R20 Hero Badge */}
+      {/* 56x56 R18 Hero Badge */}
       <div
         style={{
           width: '56px',
           height: '56px',
-          borderRadius: 'var(--dsw-radius-xl, 20px)',
+          borderRadius: 'var(--dsw-radius-xl, 18px)',
           border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-state-business-primary)',
           background: 'var(--dsw-alias-state-business-tertiary)',
           color: 'var(--dsw-alias-state-business-primary)',
@@ -55,7 +40,7 @@ export function EmptyState(props: {
           flexShrink: 0,
         }}
       >
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <circle cx="9" cy="8.5" r="3.25" stroke="currentColor" strokeWidth="1.6" />
           <circle cx="16.5" cy="9.5" r="2.5" stroke="currentColor" strokeWidth="1.6" />
           <path d="M3.5 19c0-2.9 2.45-5 5.5-5s5.5 2.1 5.5 5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -66,7 +51,7 @@ export function EmptyState(props: {
       {/* Hero Title & Subtitle */}
       <div
         style={{
-          maxWidth: '680px',
+          maxWidth: '640px',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -77,9 +62,9 @@ export function EmptyState(props: {
         <h2
           style={{
             margin: 0,
-            fontSize: '20px',
-            fontWeight: 500,
-            lineHeight: '28px',
+            fontSize: '22px',
+            fontWeight: 600,
+            lineHeight: '30px',
             color: 'var(--dsw-alias-label-primary)',
           }}
         >
@@ -97,171 +82,110 @@ export function EmptyState(props: {
         </p>
       </div>
 
-      {/* Dual 372px R20 Action Cards */}
+      {/* Dual Symmetric Action Cards */}
       <div
         style={{
           display: 'flex',
           flexWrap: 'wrap',
           justifyContent: 'center',
+          alignItems: 'stretch',
           gap: '20px',
         }}
       >
-        {/* Captain Card */}
+        {/* Create Room Card */}
         <div
           style={{
-            width: '372px',
+            width: '368px',
             maxWidth: '100%',
-            padding: '22px',
+            padding: '24px',
             borderRadius: 'var(--dsw-radius-xl, 20px)',
             border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
             background: 'var(--dsw-alias-card-fill)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'flex-start',
-            gap: '14px',
+            gap: '16px',
           }}
         >
-          <Tag tone="info">{props.t('emptyCaptainTag')}</Tag>
-          <div style={{ fontSize: '16px', fontWeight: 500, lineHeight: '24px', color: 'var(--dsw-alias-label-primary)' }}>
-            {props.t('emptyCaptainTitle')}
-          </div>
-          <div style={{ fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' }}>
-            {props.t('emptyCaptainDesc')}
-          </div>
-
           <div
+            aria-hidden="true"
             style={{
-              width: '100%',
-              padding: '8px 10px',
-              borderRadius: 'var(--dsw-radius-md, 12px)',
-              border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l3)',
-              background: 'var(--dsw-alias-bg-layer-1)',
+              width: '40px',
+              height: '40px',
+              borderRadius: '12px',
+              background: 'var(--dsw-alias-state-business-tertiary)',
+              border: 'var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 28%, transparent)',
+              color: 'var(--dsw-alias-state-business-primary, #4A6CF7)',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '8px',
+              justifyContent: 'center',
+              fontSize: '18px',
+              fontWeight: 600,
             }}
           >
-            <code
-              className="mp-mono"
-              style={{
-                fontSize: '11px',
-                lineHeight: '16px',
-                color: 'var(--dsw-alias-label-primary)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {CAPTAIN_CLI_CMD}
-            </code>
-            <button
-              type="button"
-              onClick={() => void handleCopy('captain', CAPTAIN_CLI_CMD)}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                padding: 0,
-                cursor: 'pointer',
-                color: 'var(--dsw-alias-state-business-primary)',
-                fontFamily: 'var(--dsw-font-family)',
-                fontSize: '11px',
-                fontWeight: 500,
-                flexShrink: 0,
-              }}
-            >
-              {copiedKey === 'captain' ? props.t('copiedShortBtn') : props.t('copyShortBtn')}
-            </button>
+            +
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
-            <Button
-              variant="primary"
-              data-testid="empty-host-btn"
-              onClick={props.onOpenHost}
-              style={{ width: '100%', justifyContent: 'center' }}
-            >
-              {props.t('emptyCaptainBtn')}
-            </Button>
-            {props.onOpenQuickTunnelHost && (
-              <Button
-                variant="outline"
-                data-testid="empty-quick-tunnel-btn"
-                onClick={props.onOpenQuickTunnelHost}
-                style={{ width: '100%', justifyContent: 'center' }}
-              >
-                {props.t('quickTunnelHostBtn')}
-              </Button>
-            )}
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ fontSize: '16px', fontWeight: 500, lineHeight: '24px', color: 'var(--dsw-alias-label-primary)' }}>
+              {props.t('emptyCaptainTitle')}
+            </div>
+            <div style={{ fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' }}>
+              {props.t('emptyCaptainDesc')}
+            </div>
           </div>
+
+          <Button
+            variant="primary"
+            data-testid="empty-host-btn"
+            onClick={props.onOpenHost}
+            style={{ width: '100%', justifyContent: 'center' }}
+          >
+            {props.t('emptyCaptainBtn')}
+          </Button>
         </div>
 
-        {/* Peer Card */}
+        {/* Join Room Card */}
         <div
           style={{
-            width: '372px',
+            width: '368px',
             maxWidth: '100%',
-            padding: '22px',
+            padding: '24px',
             borderRadius: 'var(--dsw-radius-xl, 20px)',
             border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
             background: 'var(--dsw-alias-card-fill)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'flex-start',
-            gap: '14px',
+            gap: '16px',
           }}
         >
-          <Tag tone="success">{props.t('emptyPeerTag')}</Tag>
-          <div style={{ fontSize: '16px', fontWeight: 500, lineHeight: '24px', color: 'var(--dsw-alias-label-primary)' }}>
-            {props.t('emptyPeerTitle')}
-          </div>
-          <div style={{ fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' }}>
-            {props.t('emptyPeerDesc')}
-          </div>
-
           <div
+            aria-hidden="true"
             style={{
-              width: '100%',
-              padding: '8px 10px',
-              borderRadius: 'var(--dsw-radius-md, 12px)',
-              border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l3)',
-              background: 'var(--dsw-alias-bg-layer-1)',
+              width: '40px',
+              height: '40px',
+              borderRadius: '12px',
+              background: 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #10B981) 12%, transparent)',
+              border: 'var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #10B981) 30%, transparent)',
+              color: 'var(--dsw-alias-state-success-primary, #10B981)',
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '8px',
+              justifyContent: 'center',
+              fontSize: '16px',
+              fontWeight: 600,
             }}
           >
-            <code
-              className="mp-mono"
-              style={{
-                fontSize: '11px',
-                lineHeight: '16px',
-                color: 'var(--dsw-alias-label-primary)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {PEER_CLI_CMD}
-            </code>
-            <button
-              type="button"
-              onClick={() => void handleCopy('peer', PEER_CLI_CMD)}
-              style={{
-                border: 'none',
-                background: 'transparent',
-                padding: 0,
-                cursor: 'pointer',
-                color: 'var(--dsw-alias-state-business-primary)',
-                fontFamily: 'var(--dsw-font-family)',
-                fontSize: '11px',
-                fontWeight: 500,
-                flexShrink: 0,
-              }}
-            >
-              {copiedKey === 'peer' ? props.t('copiedShortBtn') : props.t('copyShortBtn')}
-            </button>
+            →
+          </div>
+
+          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ fontSize: '16px', fontWeight: 500, lineHeight: '24px', color: 'var(--dsw-alias-label-primary)' }}>
+              {props.t('emptyPeerTitle')}
+            </div>
+            <div style={{ fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)' }}>
+              {props.t('emptyPeerDesc')}
+            </div>
           </div>
 
           <Button
@@ -293,15 +217,16 @@ export function EmptyState(props: {
         </div>
       )}
 
-      {/* Bottom E2EE Security Pill */}
+      {/* Bottom E2EE Trust Pill */}
       <div
         style={{
           display: 'inline-flex',
           alignItems: 'center',
           gap: '8px',
-          padding: '6px 14px',
+          padding: '7px 14px',
           borderRadius: '999px',
-          background: 'var(--dsw-alias-bg-module-platform)',
+          border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+          background: 'var(--dsw-alias-card-fill)',
           color: 'var(--dsw-alias-label-secondary)',
           fontSize: '12px',
           lineHeight: '18px',
