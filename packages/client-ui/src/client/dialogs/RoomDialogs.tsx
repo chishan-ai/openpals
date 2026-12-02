@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   AgentPresetOption,
@@ -167,8 +167,23 @@ function HostRoomDialog(props: {
   const [relayUrl, setRelayUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [elapsedMs, setElapsedMs] = useState(0)
+  const composingRef = useRef(false)
+  const lastCompositionEndRef = useRef(0)
 
   const canSubmit = name.trim().length > 0 && (mode !== 'relay' || relayUrl.trim().length > 0) && !busy
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedMs(0)
+      return
+    }
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => {
+      setElapsedMs(Date.now() - startedAt)
+    }, 150)
+    return () => window.clearInterval(timer)
+  }, [busy])
 
   const handleConfirm = async () => {
     if (!canSubmit) return
@@ -187,110 +202,333 @@ function HostRoomDialog(props: {
     }
   }
 
+  // Provisioning progress state (realistic 3-stage cadence while waiting for backend)
+  const activeStep = elapsedMs < 750 ? 0 : elapsedMs < 4200 ? 1 : 2
+  const progressPct = (() => {
+    if (elapsedMs < 750) return 14 + Math.round((elapsedMs / 750) * 20)
+    if (elapsedMs < 4200) return 34 + Math.round(((elapsedMs - 750) / 3450) * 38)
+    const extraSec = (elapsedMs - 4200) / 1000
+    return Math.min(92, 72 + Math.round(20 * (1 - Math.exp(-extraSec / 6))))
+  })()
+
+  const modeBadgeLabel =
+    mode === 'tunnel' ? props.t('modeTunnel') : mode === 'relay' ? props.t('modeRelay') : props.t('modeDirect')
+  const edgeLabel =
+    mode === 'tunnel'
+      ? props.t('hostingTunnelEdgeLabel')
+      : mode === 'relay'
+        ? props.t('hostingRelayEdgeLabel')
+        : props.t('hostingDirectEdgeLabel')
+  const edgeSub =
+    mode === 'tunnel'
+      ? props.t('hostingTunnelEdgeSub')
+      : mode === 'relay'
+        ? props.t('hostingRelayEdgeSub')
+        : props.t('hostingDirectEdgeSub')
+  const heroCaption =
+    mode === 'tunnel'
+      ? props.t('hostingTunnelHeroCaption')
+      : mode === 'relay'
+        ? props.t('hostingRelayHeroCaption')
+        : props.t('hostingDirectHeroCaption')
+
+  const provisioningSteps = [
+    {
+      title: props.t('hostingStep1Title'),
+      sub: props.t('hostingStep1Sub'),
+      state: activeStep > 0 ? ('done' as const) : ('active' as const),
+      statusText: activeStep > 0 ? props.t('hostingStatusDone') : props.t('hostingStatusActive'),
+    },
+    {
+      title:
+        mode === 'tunnel'
+          ? props.t('hostingStep2TunnelTitle')
+          : mode === 'relay'
+            ? props.t('hostingStep2RelayTitle')
+            : props.t('hostingStep2DirectTitle'),
+      sub:
+        mode === 'tunnel'
+          ? props.t('hostingStep2TunnelSub')
+          : mode === 'relay'
+            ? props.t('hostingStep2RelaySub')
+            : props.t('hostingStep2DirectSub'),
+      state: activeStep > 1 ? ('done' as const) : activeStep === 1 ? ('active' as const) : ('pending' as const),
+      statusText:
+        activeStep > 1
+          ? props.t('hostingStatusDone')
+          : activeStep === 1
+            ? props.t('hostingStatusActive')
+            : props.t('hostingStatusPending'),
+    },
+    {
+      title: props.t('hostingStep3Title'),
+      sub: props.t('hostingStep3Sub'),
+      state: activeStep >= 2 ? ('active' as const) : ('pending' as const),
+      statusText: activeStep >= 2 ? props.t('hostingStatusActive') : props.t('hostingStatusPending'),
+    },
+  ]
+
   return (
     <Modal
       open
       headless
       onClose={props.onClose}
-      title={props.t('hostDialogTitle')}
+      title={busy ? props.t('hostingDialogTitle') : props.t('hostDialogTitle')}
       className="mp-modal"
     >
       <ModalHeaderRow
-        title={props.t('hostDialogTitle')}
+        title={busy ? props.t('hostingDialogTitle') : props.t('hostDialogTitle')}
+        badge={
+          busy
+            ? <Tag tone="info">{modeBadgeLabel}</Tag>
+            : <Tag tone="success">E2EE</Tag>
+        }
         closeLabel={props.t('closeDialogLabel')}
         onClose={props.onClose}
       />
 
-      <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-          <span>{props.t('roomNameLabel')}</span>
-          <Input
-            data-testid="host-room-name-input"
-            data-modal-autofocus
-            value={name}
-            placeholder={props.t('roomNamePlaceholder')}
-            onChange={e => setName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && canSubmit) {
-                e.preventDefault()
-                void handleConfirm()
-              }
-            }}
-          />
-        </label>
+      {busy ? (
+        <div
+          data-testid="host-provisioning-view"
+          style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '14px' }}
+        >
+          {/* Animated Tunnel Visual Hero */}
+          <div className="mp-provision-hero">
+            <div className="mp-provision-diagram">
+              <div className="mp-provision-node mp-provision-node--local">
+                <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)', lineHeight: '16px' }}>
+                  {props.t('hostingLocalNodeLabel')}
+                </span>
+                <span className="mp-mono" style={{ fontSize: '9.5px', color: 'var(--dsw-alias-state-business-primary, #4A6CF7)', lineHeight: '12px' }}>
+                  {props.t('hostingLocalNodeSub')}
+                </span>
+              </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-          <span>{props.t('networkModeLabel')}</span>
-          <SegmentedTabs
-            size="sm"
-            label={props.t('networkModeLabel')}
-            value={mode}
-            onChange={(v) => {
-              setMode(v)
-              setError(null)
-            }}
-            items={[
-              { value: 'direct', label: props.t('modeDirect'), id: 'tab-mode-direct', panelId: 'panel-mode-direct' },
-              { value: 'tunnel', label: props.t('modeTunnel'), id: 'tab-mode-tunnel', panelId: 'panel-mode-tunnel' },
-              { value: 'relay', label: props.t('modeRelay'), id: 'tab-mode-relay', panelId: 'panel-mode-relay' },
-            ]}
-          />
-        </div>
+              <div className="mp-provision-track" aria-hidden="true">
+                <div className="mp-provision-bridge" />
+                <div className="mp-provision-pulse" />
+                <div className="mp-provision-pulse mp-provision-pulse--2" />
+                <div className="mp-provision-pulse mp-provision-pulse--3" />
+              </div>
 
-        {mode === 'tunnel' && (
-          <div
-            data-testid="host-tunnel-hint"
-            style={{
-              padding: '10px 12px',
-              borderRadius: '8px',
-              background: 'var(--dsw-color-bg-secondary)',
-              border: '1px solid var(--dsw-color-border-subtle)',
-              color: 'var(--dsw-color-text-secondary)',
-              fontSize: '12px',
-              lineHeight: 1.5,
-            }}
-          >
-            {props.t('modeTunnelHint')}
-          </div>
-        )}
+              <div className="mp-provision-shield-wrap" aria-hidden="true">
+                <div className="mp-provision-aura" />
+                <div className="mp-provision-shield">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="5" y="11" width="14" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                  </svg>
+                </div>
+              </div>
 
-        {mode === 'relay' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
-              <span>{props.t('relayUrlLabel')}</span>
-              <Input
-                data-testid="host-relay-url-input"
-                value={relayUrl}
-                placeholder={props.t('relayUrlPlaceholder')}
-                onChange={e => setRelayUrl(e.target.value)}
-              />
-            </label>
-            <div style={{ fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)', lineHeight: 1.4 }}>
-              {props.t('modeRelayHint')}
+              <div className="mp-provision-node mp-provision-node--edge">
+                <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)', lineHeight: '16px' }}>
+                  {edgeLabel}
+                </span>
+                <span className="mp-mono" style={{ fontSize: '9.5px', color: 'var(--dsw-alias-state-success-primary, #10B981)', lineHeight: '12px' }}>
+                  {edgeSub}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', textAlign: 'center', lineHeight: '16px' }}>
+              <strong style={{ fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}>「{name.trim()}」</strong>
+              {' · '}
+              {heroCaption}
             </div>
           </div>
-        )}
 
-        <div style={{ fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
-          {props.t('hostDialogDesc')}
+          {/* Progress Bar */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
+              <span style={{ fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+                {props.t('hostingProgressLabel')}
+              </span>
+              <span className="mp-mono" style={{ fontSize: '11px', fontWeight: 500, color: 'var(--dsw-alias-state-business-primary, #4A6CF7)' }}>
+                {`${Math.min(activeStep + 1, 3)} / 3`}
+              </span>
+            </div>
+            <div className="mp-progress-track">
+              <div className="mp-provision-prog-fill" style={{ width: `${progressPct}%` }} />
+            </div>
+          </div>
+
+          {/* 3-Step Live Checklist */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {provisioningSteps.map((step, idx) => (
+              <div
+                key={idx}
+                className={`mp-provision-step${step.state === 'active' ? ' mp-provision-step--active' : ''}`}
+                style={{ animationDelay: `${idx * 90}ms` }}
+              >
+                <div className={`mp-provision-step-dot mp-provision-step-dot--${step.state}`}>
+                  {step.state === 'done' ? '✓' : step.state === 'active' ? '●' : String(idx + 1)}
+                </div>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <span
+                    style={{
+                      fontSize: '12.5px',
+                      fontWeight: 500,
+                      lineHeight: '17px',
+                      color: step.state === 'pending' ? 'var(--dsw-alias-label-secondary)' : 'var(--dsw-alias-label-primary)',
+                    }}
+                  >
+                    {step.title}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      lineHeight: '15px',
+                      color:
+                        step.state === 'active'
+                          ? 'var(--dsw-alias-state-business-primary, #4A6CF7)'
+                          : 'var(--dsw-alias-label-tertiary)',
+                    }}
+                  >
+                    {step.sub}
+                  </span>
+                </div>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 500,
+                    flexShrink: 0,
+                    color:
+                      step.state === 'done'
+                        ? 'var(--dsw-alias-state-success-primary, #10B981)'
+                        : step.state === 'active'
+                          ? 'var(--dsw-alias-state-business-primary, #4A6CF7)'
+                          : 'var(--dsw-alias-label-tertiary)',
+                  }}
+                >
+                  {step.statusText}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {/* Provisioning Footer */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', paddingTop: '2px' }}>
+            <span style={{ fontSize: '11px', lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)' }}>
+              {props.t('hostingSecurityFooter')}
+            </span>
+            <Button size="sm" variant="outline" onClick={props.onClose}>
+              {props.t('hostingCancelBtn')}
+            </Button>
+          </div>
         </div>
+      ) : (
+        <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+            <span>{props.t('roomNameLabel')}</span>
+            <Input
+              data-testid="host-room-name-input"
+              data-modal-autofocus
+              value={name}
+              placeholder={props.t('roomNamePlaceholder')}
+              onChange={e => setName(e.target.value)}
+              onCompositionStart={() => {
+                composingRef.current = true
+              }}
+              onCompositionEnd={() => {
+                composingRef.current = false
+                lastCompositionEndRef.current = Date.now()
+              }}
+              onKeyDown={(e) => {
+                const isIme =
+                  composingRef.current ||
+                  e.nativeEvent.isComposing ||
+                  e.keyCode === 229 ||
+                  Date.now() - lastCompositionEndRef.current < 100
+                if (e.key === 'Enter' && !isIme && canSubmit) {
+                  e.preventDefault()
+                  void handleConfirm()
+                }
+              }}
+            />
+          </label>
 
-        <DialogErrorBox message={error} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+            <span>{props.t('networkModeLabel')}</span>
+            <SegmentedTabs
+              size="sm"
+              label={props.t('networkModeLabel')}
+              value={mode}
+              onChange={(v) => {
+                setMode(v)
+                setError(null)
+              }}
+              items={[
+                { value: 'direct', label: props.t('modeDirect'), id: 'tab-mode-direct', panelId: 'panel-mode-direct' },
+                { value: 'tunnel', label: props.t('modeTunnel'), id: 'tab-mode-tunnel', panelId: 'panel-mode-tunnel' },
+                { value: 'relay', label: props.t('modeRelay'), id: 'tab-mode-relay', panelId: 'panel-mode-relay' },
+              ]}
+            />
+          </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '6px' }}>
-          <Button variant="ghost" onClick={props.onClose}>
-            {props.t('cancelBtn')}
-          </Button>
-          <Button
-            variant="primary"
-            data-testid="host-dialog-confirm"
-            disabled={!canSubmit}
-            onClick={() => void handleConfirm()}
-          >
-            {busy && mode === 'tunnel' ? props.t('hostingTunnelBusyBtn') : props.t('hostRoomBtn')}
-          </Button>
+          {mode === 'tunnel' && (
+            <div
+              data-testid="host-tunnel-hint"
+              style={{
+                padding: '10px 12px',
+                borderRadius: '10px',
+                background: 'var(--dsw-alias-bg-module-platform)',
+                border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '5px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}>
+                  {props.t('modeTunnelTitle')}
+                </span>
+                <Tag tone="info">{props.t('modeTunnelEtaBadge')}</Tag>
+              </div>
+              <div style={{ color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.5 }}>
+                {props.t('modeTunnelHint')}
+              </div>
+            </div>
+          )}
+
+          {mode === 'relay' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
+                <span>{props.t('relayUrlLabel')}</span>
+                <Input
+                  data-testid="host-relay-url-input"
+                  value={relayUrl}
+                  placeholder={props.t('relayUrlPlaceholder')}
+                  onChange={e => setRelayUrl(e.target.value)}
+                />
+              </label>
+              <div style={{ fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)', lineHeight: 1.4 }}>
+                {props.t('modeRelayHint')}
+              </div>
+            </div>
+          )}
+
+          <div style={{ fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }}>
+            {props.t('hostDialogDesc')}
+          </div>
+
+          <DialogErrorBox message={error} />
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '6px' }}>
+            <Button variant="ghost" onClick={props.onClose}>
+              {props.t('cancelBtn')}
+            </Button>
+            <Button
+              variant="primary"
+              data-testid="host-dialog-confirm"
+              disabled={!canSubmit}
+              onClick={() => void handleConfirm()}
+            >
+              {props.t('hostRoomBtn')}
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
     </Modal>
   )
 }
@@ -495,6 +733,20 @@ function InviteDialog(props: {
       />
 
       <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        {props.initialInvite && invite && (
+          <div className="mp-ready-banner" data-testid="invite-ready-banner">
+            <div className="mp-ready-check" aria-hidden="true">✓</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+              <span style={{ fontSize: '13.5px', fontWeight: 600, lineHeight: '19px', color: 'var(--dsw-alias-label-primary)' }}>
+                {props.t('inviteReadyTitle')}
+              </span>
+              <span style={{ fontSize: '11.5px', lineHeight: '16px', color: 'var(--dsw-alias-label-secondary)' }}>
+                {props.t('inviteReadySub')}
+              </span>
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
           <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
             {props.t('inviteCurrentUriLabel')}

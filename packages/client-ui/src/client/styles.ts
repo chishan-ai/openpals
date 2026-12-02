@@ -453,6 +453,275 @@ body[data-ds-dark-theme] .mp-segmented-item[data-active='true'] {
   border-radius: 999px;
   transition: width var(--ds-transition-duration, 0.2s) var(--ds-ease-in-out);
 }
+
+/* HostRoomDialog — Provisioning Motion & 3-State UX */
+@keyframes mp-tunnel-bridge-grow {
+  0% { transform: scaleX(0.05); opacity: 0.4; }
+  100% { transform: scaleX(1); opacity: 1; }
+}
+
+@keyframes mp-tunnel-pulse-travel {
+  0% { left: 0; transform: scale(0.75); opacity: 0; }
+  15% { left: 12%; transform: scale(1); opacity: 1; }
+  85% { left: calc(88% - 8px); transform: scale(1); opacity: 1; }
+  100% { left: calc(100% - 8px); transform: scale(0.75); opacity: 0; }
+}
+
+@keyframes mp-tunnel-aura-ripple {
+  0% { transform: scale(0.85); opacity: 0.85; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+
+@keyframes mp-tunnel-lock-pop {
+  0% { transform: scale(0.88); }
+  50% { transform: scale(1.07); }
+  100% { transform: scale(1); }
+}
+
+@keyframes mp-step-fade-up {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes mp-step-dot-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(74, 108, 247, 0.35); }
+  50% { transform: scale(1.1); box-shadow: 0 0 0 5px rgba(74, 108, 247, 0); }
+}
+
+@keyframes mp-prog-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.mp-provision-hero {
+  position: relative;
+  padding: 18px 16px 14px;
+  border-radius: var(--dsw-radius-md, 14px);
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+  animation: mp-step-fade-up 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-provision-diagram {
+  position: relative;
+  width: 100%;
+  max-width: 376px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mp-provision-node {
+  position: relative;
+  z-index: 2;
+  width: 84px;
+  height: 54px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.mp-provision-node--local {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 40%, var(--dsw-alias-border-l3));
+}
+
+.mp-provision-node--edge {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary, #10B981) 45%, var(--dsw-alias-border-l3));
+}
+
+.mp-provision-track {
+  position: absolute;
+  left: 86px;
+  right: 86px;
+  top: 50%;
+  height: 2px;
+  margin-top: -1px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 20%, transparent);
+  border-radius: 999px;
+}
+
+.mp-provision-bridge {
+  position: absolute;
+  inset: 0;
+  background: var(--dsw-alias-state-business-primary, #4A6CF7);
+  border-radius: 999px;
+  transform-origin: left center;
+  animation: mp-tunnel-bridge-grow 1.1s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-provision-pulse {
+  position: absolute;
+  left: 0;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-business-primary, #4A6CF7);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 65%, transparent);
+  animation: mp-tunnel-pulse-travel 1.75s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.mp-provision-pulse--2 {
+  background: var(--dsw-alias-state-success-primary, #10B981);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dsw-alias-state-success-primary, #10B981) 65%, transparent);
+  animation-delay: 0.58s;
+}
+
+.mp-provision-pulse--3 {
+  animation-delay: 1.16s;
+}
+
+.mp-provision-shield-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
+  margin-top: -17px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mp-provision-aura {
+  position: absolute;
+  inset: -6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 16%, transparent);
+  border: 1.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 40%, transparent);
+  animation: mp-tunnel-aura-ripple 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.mp-provision-shield {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 40%, var(--dsw-alias-border-l3));
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-state-business-primary, #4A6CF7);
+  animation: mp-tunnel-lock-pop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-provision-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--dsw-alias-state-business-primary, #4A6CF7) 0%,
+    color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 75%, #ffffff) 50%,
+    var(--dsw-alias-state-business-primary, #4A6CF7) 100%
+  );
+  background-size: 200% 100%;
+  transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: mp-prog-shimmer 2.2s linear infinite;
+}
+
+.mp-provision-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-module-platform);
+  transition: background 0.25s ease, border-color 0.25s ease;
+  animation: mp-step-fade-up 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-provision-step--active {
+  background: var(--dsw-alias-state-business-tertiary, rgba(74, 108, 247, 0.08));
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4A6CF7) 35%, var(--dsw-alias-border-l2));
+}
+
+.mp-provision-step-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+  transition: background 0.25s ease, color 0.25s ease, border-color 0.25s ease;
+}
+
+.mp-provision-step-dot--done {
+  background: var(--dsw-alias-state-success-primary, #10B981);
+  color: #ffffff;
+}
+
+.mp-provision-step-dot--active {
+  background: var(--dsw-alias-state-business-primary, #4A6CF7);
+  color: #ffffff;
+  animation: mp-step-dot-pulse 1.5s ease-in-out infinite;
+}
+
+.mp-provision-step-dot--pending {
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.mp-ready-banner {
+  padding: 14px 16px;
+  border-radius: var(--dsw-radius-md, 14px);
+  border: var(--dsh-hairline-width, 0.5px) solid color-mix(in srgb, var(--dsw-alias-state-success-primary, #10B981) 35%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #10B981) 9%, var(--dsw-alias-bg-layer-2));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  animation: mp-step-fade-up 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mp-ready-check {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  background: var(--dsw-alias-state-success-primary, #10B981);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  flex-shrink: 0;
+  animation: mp-tunnel-lock-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-provision-hero,
+  .mp-provision-bridge,
+  .mp-provision-pulse,
+  .mp-provision-aura,
+  .mp-provision-shield,
+  .mp-provision-prog-fill,
+  .mp-provision-step,
+  .mp-provision-step-dot--active,
+  .mp-ready-banner,
+  .mp-ready-check {
+    animation: none !important;
+  }
+}
 `
 
 export function installOpenPalsStyles(): () => void {
