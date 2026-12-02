@@ -488,6 +488,10 @@ export class RoomHub {
     return this.auth.revokeOpenTickets()
   }
 
+  openTicketsSummary() {
+    return this.auth.getOpenTicketsSummary()
+  }
+
   listPendingPairings(): PendingPairingEntry[] {
     return this.auth.listPendingPairings()
   }

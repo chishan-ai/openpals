@@ -1,10 +1,11 @@
-import type {
-  AuthDecision,
-  NodeId,
-  PendingPairingView,
-  RoomId,
+import {
+  base64UrlToBytes,
+  type AuthDecision,
+  type NodeId,
+  type PendingPairingView,
+  type RoomId,
 } from '@dsh-multiplayer/protocol'
-import type { HostedRoomSecurity } from '@dsh-multiplayer/protocol/node'
+import { computePublicKeyFingerprint, type HostedRoomSecurity } from '@dsh-multiplayer/protocol/node'
 import { PAIRING_TTL_MS } from '../hub/auth.js'
 import type { RoomHub } from '../hub/room-hub.js'
 import type { HubWorkerSupervisor, RoomWorkerHandler } from '../hub-worker/supervisor.js'
@@ -24,6 +25,7 @@ interface PendingPairingConn {
   readonly displayName: string
   readonly sas: string
   readonly expiresAt: number
+  readonly publicKeyFp?: string
 }
 
 /**
@@ -102,6 +104,7 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
       displayName: p.displayName,
       sas: p.sas,
       expiresAt: p.expiresAt,
+      ...(p.publicKeyFp === undefined ? {} : { publicKeyFp: p.publicKeyFp }),
     }))
   }
 
@@ -190,12 +193,19 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
         this.pendingPairings.delete(msg.req.nodeId)
         this.supervisor.kickConnection(prev.connKey, 'superseded_pairing_request')
       }
+      let publicKeyFp: string | undefined
+      try {
+        publicKeyFp = computePublicKeyFingerprint(base64UrlToBytes(msg.req.publicKeyB64))
+      } catch {
+        publicKeyFp = undefined
+      }
       this.pendingPairings.set(msg.req.nodeId, {
         connKey: msg.connKey,
         nodeId: msg.req.nodeId,
         displayName: msg.req.displayName,
         sas: msg.sas ?? '000000',
         expiresAt: this.now() + PAIRING_TTL_MS,
+        ...(publicKeyFp === undefined ? {} : { publicKeyFp }),
       })
       this.supervisor.sendAuthResult(msg.connKey, decision)
       this.emitPendingPairings()

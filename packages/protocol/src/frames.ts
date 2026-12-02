@@ -15,6 +15,7 @@ import {
 import {
   ActorViewSchema,
   AgentActivityPhaseSchema,
+  AgentPresetOptionSchema,
   GitRefSchema,
   InviteModeSchema,
   LocalAgentBindingSchema,
@@ -401,6 +402,7 @@ export const BrowserDownstreamFrameSchema = z.union([
     localNodeId: NodeIdSchema.optional(),
     rooms: z.array(LocalRoomSummarySchema),
     bindings: z.array(LocalAgentBindingSchema),
+    agentPresets: z.array(AgentPresetOptionSchema).optional(),
   }),
   z.object({
     kind: z.literal('registry.updated'),
@@ -469,6 +471,11 @@ export const BrowserUpstreamFrameSchema = z.discriminatedUnion('kind', [
     roomId: RoomIdSchema,
     maxUses: z.number().int().min(1).max(1000).optional(),
     ttlHours: z.number().int().min(1).max(8760).optional(),
+  }),
+  z.object({
+    kind: z.literal('registry.invite_status'),
+    reqId: z.string().min(1).max(80),
+    roomId: RoomIdSchema,
   }),
   z.object({
     kind: z.literal('registry.invite_revoke'),

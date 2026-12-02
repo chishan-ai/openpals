@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L2 设计（v3.7）：模块接口、房间工具、控制台界面与 P0 验证
+# `dsh-multiplayer` L2 设计（v3.8）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **v3.8 说明**：对齐 Figma 控制台设计规范（`DSH Multiplayer — Console UI Design`）：（1）§4.2 组件树以 `RoomSidebar` 顶部下拉切换器 `RoomSwitcher`（`RoomSwitcherHeader` + `MenuSurface`）替代独立竖栏 `RoomRail`，消除与 DSH 宿主主侧栏的双图标轨冲突；（2）`PendingPairingView` 增加可选 `publicKeyFp`，本机 `LocalAgentBinding` 增加可选 `tokensUsedToday`（严守本机主权，不跨网广播私有目录与预算），`registry.snapshot` 增加宿主 `agentPresets` 列表，新增 `registry.invite_status` 与票据配额返回；（3）`RoomInspector` 在 P1 聚焦 `任务看板 | 成员` 双分段，将 `共享记忆（MemoryPanel）` 列入 P2.2 待办优化项。
+>
 > **v3.7 说明**：合入 M7 后代码与安全复审修正：（1）核实 DSH `NodePtcRuntime` 在 `workspace-write` 下拉起真实 Node.js 子进程，`installToolGuard` 从免审集合移除 `run_code`（要求本机主人审批，防止绕过 `writeScopes`）；（2）`resumeRoomSession` 恢复时优先读取会话自身已持久化的 `presetForSession` / `header.agentPreset`，缺省时才回退 `agentPresets.resolve(undefined)`；（3）`ensureRoomSession` 增加按 `(ctx, sessionId)` 的并发单飞合并锁；（4）同步 §2.4 `MainToWorker` / `WorkerToMain` 惰性监听与盲中继绑定帧定义。
 >
 > **v3.6 说明**：合入 M7 真机双实例验收修正：`createRoomSession` / `resumeRoomSession`（2.8）对齐 DSH `session-controller`，通过 `agentPresets.resolve(requested)` 解析缺省角色预设（如 Web/Desktop 默认 `'standard'`）并在 `setup` 中安装 `installModelSelection(agentCtx)` + `agentPresets.mount`，同时使用 `agentDefaultModel.currentSelection()` 动态属性访问器构造 `agentOptions`；`installToolGuard`（2.9）同时监听 `session/event` 的 `approval/asked` 并按 `callId` 去重，确保上游根 `ctx` 沙箱策略提前返回 `{ kind: 'ask' }` 时同样向房间广播 `waiting_local_approval`。
@@ -164,6 +166,8 @@ interface LocalAgentBinding {
   workspacePath: string
   agentPreset?: string
   dailyTokenLimit?: number
+  /** 当前 UTC 自然日本机已消耗 Token（仅本机可见，不跨网广播） */
+  tokensUsedToday?: number
   /** 同一 workspacePath 被其他活跃绑定使用时为 true，界面据此提示改用 worktree */
   sharedWorkspace: boolean
 }
@@ -632,21 +636,19 @@ export const inject = ['slots', 'locale', 'connection', 'layout', 'sidebarRightT
 
 ```text
 RoomWorkspacePage（main[key='multiplayer']）
-├── RoomRail                    左侧房间切换栏：每个房间一个图标 + 未读角标；底部“开房”“加入”
-├── 无房间时：EmptyState        开房 / 加入两个大按钮，附一行命令说明
+├── 无房间时：EmptyState        双卡片引导（Captain 开房 / Peer 入房 + 安全 CLI 命令复制 + E2EE 说明）
 └── 有房间时：
-    ├── RoomSidebar             频道列表；“我的 Agent”（含绑定/解绑按钮、共享工作区警告）；成员与在线状态
+    ├── RoomSidebar             顶部 RoomSwitcher（多房间下拉切换 MenuSurface + 未读/待配对角标 + 开房/加入/停服/退房）；频道列表（含分频道未读数）；“我的本机 Agent”（含打开会话、解绑、共享工作区警告）；在线成员预览
     ├── RoomMain
-    │   ├── RoomHeader          房间名、连接状态、邀请按钮；队长可见的待配对请求条
-    │   ├── ChannelView         消息流（Agent 消息带主人标识、活动状态条、回复开串按钮）+ 输入框（@ 补全）
-    │   └── ThreadPane          展开的讨论串（支持标为已解决）
-    └── RoomInspector           可切换：任务板 / 共享记忆 / 成员
-        ├── TaskBoard           按状态分列；卡片显示负责人、依赖、写入范围警告、Git 引用
-        ├── MemoryPanel         （P2）
-        └── MemberPanel         含队长踢人操作
+    │   ├── RoomHeader          当前频道名、同步状态胶囊（含已停止托管恢复入口）、全文搜索浮层、签发邀请按钮；待配对 SAS 提示横幅
+    │   ├── ChannelView         消息流（区分人类 R20 气泡与 Agent R16 卡片、讨论串回复胶囊、流内 AgentActivityBanner 与 6 跳熔断提示）+ R28 悬浮输入框（@ 上浮补全菜单、关联任务胶囊、快捷动作菜单）
+    │   └── ThreadPane          展开的讨论串（原消息摘要、关联任务交接卡、预算熔断提示、标为已解决）
+    └── RoomInspector           顶部 SegmentedControl 切换：任务看板 / 成员（TODO [P2.2]：后续补充第 3 分段“共享记忆 MemoryPanel”）
+        ├── TaskBoard           按进行中 / 待审核·待处理 / 已完成·已取消（可折叠）分组；R16 卡片显示负责人、依赖、写入范围重叠警告、Git 引用
+        └── MemberPanel         分“人类成员”（含公钥指纹、挂载计数、队长移除节点）与“私有 Agent”（本机 Agent 展示工作区状态与今日 Token 预算进度条；远端 Agent 按本机主权原则仅展示职责与活动态）
 
-对话框：HostRoomDialog、JoinRoomDialog、InviteDialog（签发与作废邀请）、PairingDialog（双方都显示 6 位配对码）、BindAgentDialog
-右侧标签页（P2）：RoomThreadTab（显示某 Thread，可直接回复）
+对话框（420px R28 无描边环阴影）：HostRoomDialog、JoinRoomDialog、InviteDialog（有效期/席位配额、签发与作废轮换 PSK）、PairingDialog（双端 6 位配对码、公钥指纹与倒计时）、BindAgentDialog（含宿主 Role Preset 选择与沙箱锁定提示）
+右侧标签页（P2.4）：RoomThreadTab（显示某 Thread，可直接回复）
 ```
 
 ### 4.3 状态与数据流

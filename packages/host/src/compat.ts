@@ -21,7 +21,7 @@ import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 export { defineTool }
 export type { Agent, SessionId, UserMessage }
 import type {} from '@deepseek-ai/dsh-workspace'
-import type { ChannelId, Handle, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
+import type { AgentPresetOption, ChannelId, Handle, RoomId, ThreadId } from '@dsh-multiplayer/protocol'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -462,6 +462,34 @@ async function resolveRoomAgentPreset(ctx: Context, requested?: string): Promise
     return (await presets.resolve(requested)).id
   }
   return requested
+}
+
+/** Read usable agent presets declared on the host so `BindAgentDialog` can populate its Role Preset selector. */
+export async function listAvailableAgentPresets(ctx: Context): Promise<AgentPresetOption[]> {
+  const presets = ctx.get('agentPresets') as
+    | {
+        defaultId?: string
+        list?: () => Promise<Array<{ id: string; name?: string; description?: string; broken?: string }>>
+      }
+    | undefined
+  if (presets && typeof presets.list === 'function') {
+    try {
+      const rows = await presets.list()
+      const usable = rows.filter(r => !r.broken)
+      if (usable.length > 0) {
+        const defaultId = presets.defaultId
+        return usable.map(r => ({
+          id: r.id,
+          name: r.name ?? r.id,
+          ...(r.description === undefined ? {} : { description: r.description }),
+          ...(defaultId === undefined ? {} : { isDefault: r.id === defaultId }),
+        }))
+      }
+    } catch {
+      // Fall back to standard preset option below
+    }
+  }
+  return [{ id: 'standard', name: 'Standard', isDefault: true }]
 }
 
 export async function createRoomSession(

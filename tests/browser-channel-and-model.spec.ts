@@ -498,4 +498,75 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     await aliceModel.resumeHostingRoom(aliceModel.current.rooms[0]!)
     await waitFor(() => aliceModel.current.rooms[0]?.connection === 'hosting')
   })
+
+  it('exposes publicKeyFp on pairing, invite status & ticket quotas, agentPresets, per-channel unread counts, and message search', async () => {
+    const aliceHost = await spawnHostWithHttpUpgrade('Alice')
+    const bobHost = await spawnHostWithHttpUpgrade('Bob')
+
+    const aliceModel = new ClientRoomModel(
+      path => wrapNodeWebSocketAsClient(`${aliceHost.wsBaseUrl}${path}`),
+      { autoConnect: true },
+    )
+    const bobModel = new ClientRoomModel(
+      path => wrapNodeWebSocketAsClient(`${bobHost.wsBaseUrl}${path}`),
+      { autoConnect: true },
+    )
+    models.push(aliceModel, bobModel)
+
+    await waitFor(() => aliceModel.current.wsConnected && bobModel.current.wsConnected)
+    expect(aliceModel.current.agentPresets.length).toBeGreaterThanOrEqual(1)
+    expect(aliceModel.current.inspectorTab).toBe('tasks')
+
+    const hosted = await aliceModel.hostRoom({ name: 'Meta-Spec-Room', mode: 'direct' })
+    await waitFor(() => aliceModel.current.activeRoom?.room?.roomId === hosted.roomId)
+
+    // Verify invite status RPC & re-mint metadata
+    const initialStatus = await waitFor(() => aliceModel.current.inviteStatusByRoom[hosted.roomId])
+    expect(initialStatus.openTicketCount).toBeGreaterThanOrEqual(1)
+    expect(initialStatus.totalMaxUses).toBeGreaterThanOrEqual(1)
+
+    const reminted = await aliceModel.createInvite(hosted.roomId, { maxUses: 5, ttlHours: 12 })
+    expect(reminted.startsWith('dshm://')).toBe(true)
+    expect(aliceModel.current.latestTicketByRoom[hosted.roomId]?.maxUses).toBe(5)
+
+    // Verify Bob pairing exposes SHA-256 `publicKeyFp` to Captain
+    await bobModel.joinRoom({ inviteUri: reminted, displayName: 'Bob Peer' })
+    const alicePending = await waitFor(() => aliceModel.current.rooms[0]?.pendingPairings[0])
+    expect(alicePending.publicKeyFp).toMatch(/^[0-9a-f]{32,64}$/)
+
+    await aliceModel.decidePairing(hosted.roomId, alicePending.nodeId, true)
+    await waitFor(() => bobModel.current.rooms[0]?.connection === 'connected')
+
+    // Bind local agent with dailyTokenLimit and verify `tokensUsedToday` defaults to 0
+    const bound = await aliceModel.bindAgent({
+      roomId: hosted.roomId,
+      handle: 'a1-fe' as Handle,
+      displayName: '@a1-fe',
+      roleSummary: 'Frontend UI',
+      workspacePath: aliceHost.repoDir,
+      dailyTokenLimit: 500_000,
+    })
+    expect(bound.tokensUsedToday).toBe(0)
+
+    // Create `#qa` channel; while Alice views `#qa`, Bob posts to `#general` -> increments channelUnreadByRoom
+    await aliceModel.createChannel('qa')
+    await waitFor(() => aliceModel.current.activeRoom?.channels.some(c => c.name === 'qa'))
+
+    await bobModel.sendMessage({
+      channelId: DEFAULT_GENERAL_CHANNEL_ID,
+      bodyMd: 'RefundModal regression suite ready for task-1',
+    })
+    await waitFor(
+      () => (aliceModel.current.channelUnreadByRoom[hosted.roomId]?.[DEFAULT_GENERAL_CHANNEL_ID] ?? 0) === 1,
+    )
+
+    // Search messages from Alice's model
+    const hits = await aliceModel.searchMessages('RefundModal')
+    expect(hits.some(m => m.bodyMd.includes('RefundModal'))).toBe(true)
+    expect(aliceModel.current.searchResults?.length).toBe(1)
+
+    // Selecting `#general` clears per-channel unread badge
+    aliceModel.selectChannel(DEFAULT_GENERAL_CHANNEL_ID)
+    expect(aliceModel.current.channelUnreadByRoom[hosted.roomId]?.[DEFAULT_GENERAL_CHANNEL_ID]).toBe(0)
+  })
 })

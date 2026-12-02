@@ -173,6 +173,35 @@ export class HubAuthManager {
     return Number(res.changes)
   }
 
+  getOpenTicketsSummary(nowMs = this.now()): {
+    openTicketCount: number
+    totalMaxUses: number
+    totalUsedCount: number
+    latestExpiresAt?: number
+  } {
+    const rows = this.db
+      .prepare(
+        'SELECT max_uses, used_count, expires_at FROM invite_tickets WHERE revoked = 0 AND expires_at > ? AND used_count < max_uses ORDER BY created_at DESC',
+      )
+      .all(nowMs) as Array<{ max_uses: number; used_count: number; expires_at: number }>
+    let totalMaxUses = 0
+    let totalUsedCount = 0
+    let latestExpiresAt: number | undefined
+    for (const r of rows) {
+      totalMaxUses += r.max_uses
+      totalUsedCount += r.used_count
+      if (latestExpiresAt === undefined || r.expires_at > latestExpiresAt) {
+        latestExpiresAt = r.expires_at
+      }
+    }
+    return {
+      openTicketCount: rows.length,
+      totalMaxUses,
+      totalUsedCount,
+      ...(latestExpiresAt === undefined ? {} : { latestExpiresAt }),
+    }
+  }
+
   private isTicketValid(ticketId: string | undefined, nowMs: number): boolean {
     if (ticketId === undefined || ticketId === '') return false
     const row = this.db

@@ -7,6 +7,7 @@ import {
   type ActorId,
   type ActorView,
   type AgentActivityState,
+  type AgentPresetOption,
   type BaselinePart,
   type BrowserUpstreamFrame,
   type ChannelId,
@@ -16,9 +17,12 @@ import {
   type DomainEvent,
   type Handle,
   type InviteMode,
+  type InviteStatusView,
+  type InviteTicketSummary,
   type LocalAgentBinding,
   type LocalRoomSummary,
   type MemoryDocView,
+  type MessageBlock,
   type MessageId,
   type MessageView,
   type NodeId,
@@ -68,6 +72,10 @@ export interface ClientRoomUiSnapshot {
   readonly localNodeId: NodeId | null
   readonly rooms: readonly LocalRoomSummary[]
   readonly bindings: readonly LocalAgentBinding[]
+  readonly agentPresets: readonly AgentPresetOption[]
+  readonly inviteStatusByRoom: Readonly<Record<string, InviteStatusView>>
+  readonly latestTicketByRoom: Readonly<Record<string, InviteTicketSummary>>
+  readonly channelUnreadByRoom: Readonly<Record<string, Readonly<Record<string, number>>>>
   readonly totalMentions: number
   readonly activeRoomId: RoomId | null
   readonly activeChannelId: ChannelId
@@ -75,6 +83,9 @@ export interface ClientRoomUiSnapshot {
   readonly draftThreadRootMessageId: MessageId | null
   readonly inspectorTab: InspectorTab
   readonly activeRoom: ActiveRoomViewState | null
+  readonly searchQuery: string
+  readonly searchResults: readonly MessageView[] | null
+  readonly searchBusy: boolean
   readonly dialog: DialogState
   readonly lastError: string | null
 }
@@ -89,6 +100,10 @@ interface PendingCmd {
   readonly resolve: (res: CommandResultFrame) => void
   readonly timer: ReturnType<typeof setTimeout>
 }
+
+const DEFAULT_AGENT_PRESETS: readonly AgentPresetOption[] = Object.freeze([
+  { id: 'standard', name: 'Standard', isDefault: true },
+])
 
 function emptyActiveRoom(roomId: RoomId): ActiveRoomViewState {
   return {
@@ -125,13 +140,20 @@ export class ClientRoomModel {
     localNodeId: null,
     rooms: [],
     bindings: [],
+    agentPresets: DEFAULT_AGENT_PRESETS,
+    inviteStatusByRoom: {},
+    latestTicketByRoom: {},
+    channelUnreadByRoom: {},
     totalMentions: 0,
     activeRoomId: null,
     activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
     activeThreadId: null,
     draftThreadRootMessageId: null,
-    inspectorTab: null,
+    inspectorTab: 'tasks',
     activeRoom: null,
+    searchQuery: '',
+    searchResults: null,
+    searchBusy: false,
     dialog: null,
     lastError: null,
   })
@@ -221,16 +243,30 @@ export class ClientRoomModel {
       activeThreadId: null,
       draftThreadRootMessageId: null,
       activeRoom: roomId ? emptyActiveRoom(roomId) : null,
+      searchQuery: '',
+      searchResults: null,
+      searchBusy: false,
       lastError: null,
     })
     this.sendRaw({ kind: 'room.set_active', roomId })
   }
 
   selectChannel(channelId: ChannelId): void {
+    const roomId = this.snapshot.activeRoomId
+    const nextChannelUnread = roomId && this.snapshot.channelUnreadByRoom[roomId]?.[channelId]
+      ? {
+          ...this.snapshot.channelUnreadByRoom,
+          [roomId]: {
+            ...this.snapshot.channelUnreadByRoom[roomId],
+            [channelId]: 0,
+          },
+        }
+      : this.snapshot.channelUnreadByRoom
     this.update({
       activeChannelId: channelId,
       activeThreadId: null,
       draftThreadRootMessageId: null,
+      channelUnreadByRoom: nextChannelUnread,
     })
     this.autoMarkActiveRoomRead()
   }
@@ -272,12 +308,20 @@ export class ClientRoomModel {
     }
   }
 
+  openInspectorTab(tab: 'tasks' | 'members'): void {
+    if (this.snapshot.inspectorTab === tab) return
+    this.update({ inspectorTab: tab })
+  }
+
   setInspectorTab(tab: InspectorTab): void {
-    this.update({ inspectorTab: this.snapshot.inspectorTab === tab ? null : tab })
+    this.update({ inspectorTab: tab === null ? null : (this.snapshot.inspectorTab === tab ? null : tab) })
   }
 
   openDialog(dialog: DialogState): void {
     this.update({ dialog, lastError: null })
+    if (dialog?.kind === 'invite') {
+      void this.fetchInviteStatus(dialog.roomId).catch(() => {})
+    }
   }
 
   closeDialog(): void {
@@ -346,16 +390,42 @@ export class ClientRoomModel {
   }
 
   async createInvite(roomId: RoomId, opts?: { maxUses?: number; ttlHours?: number }): Promise<string> {
-    const res = await this.callRegistry<{ invite: string }>({
+    const res = await this.callRegistry<{
+      invite: string
+      ticket?: InviteTicketSummary
+      status?: InviteStatusView
+    }>({
       kind: 'registry.invite_create',
       roomId,
       ...(opts?.maxUses === undefined ? {} : { maxUses: opts.maxUses }),
       ...(opts?.ttlHours === undefined ? {} : { ttlHours: opts.ttlHours }),
     })
-    if (this.snapshot.dialog?.kind === 'invite' && this.snapshot.dialog.roomId === roomId) {
-      this.openDialog({ kind: 'invite', roomId, latestInvite: res.invite })
-    }
+    this.update({
+      ...(res.ticket
+        ? { latestTicketByRoom: { ...this.snapshot.latestTicketByRoom, [roomId]: res.ticket } }
+        : {}),
+      ...(res.status
+        ? { inviteStatusByRoom: { ...this.snapshot.inviteStatusByRoom, [roomId]: res.status } }
+        : {}),
+      ...(this.snapshot.dialog?.kind === 'invite' && this.snapshot.dialog.roomId === roomId
+        ? { dialog: { kind: 'invite', roomId, latestInvite: res.invite } }
+        : {}),
+    })
     return res.invite
+  }
+
+  async fetchInviteStatus(roomId: RoomId): Promise<InviteStatusView> {
+    const res = await this.callRegistry<{ status: InviteStatusView }>({
+      kind: 'registry.invite_status',
+      roomId,
+    })
+    this.update({
+      inviteStatusByRoom: {
+        ...this.snapshot.inviteStatusByRoom,
+        [roomId]: res.status,
+      },
+    })
+    return res.status
   }
 
   async revokeInvites(roomId: RoomId, rotatePsk: boolean): Promise<void> {
@@ -364,9 +434,15 @@ export class ClientRoomModel {
       roomId,
       rotatePsk,
     })
-    if (this.snapshot.dialog?.kind === 'invite' && this.snapshot.dialog.roomId === roomId) {
-      this.openDialog({ kind: 'invite', roomId })
-    }
+    const nextLatest = { ...this.snapshot.latestTicketByRoom }
+    delete nextLatest[roomId]
+    this.update({
+      latestTicketByRoom: nextLatest,
+      ...(this.snapshot.dialog?.kind === 'invite' && this.snapshot.dialog.roomId === roomId
+        ? { dialog: { kind: 'invite', roomId } }
+        : {}),
+    })
+    void this.fetchInviteStatus(roomId).catch(() => {})
   }
 
   async decidePairing(roomId: RoomId, nodeId: NodeId, approve: boolean): Promise<void> {
@@ -500,6 +576,7 @@ export class ClientRoomModel {
     channelId?: ChannelId
     threadId?: ThreadId
     replyToMessageId?: MessageId
+    blocks?: MessageBlock[]
   }): Promise<void> {
     const text = params.bodyMd.trim()
     if (!text) return
@@ -510,6 +587,7 @@ export class ClientRoomModel {
       ...(params.threadId ? { threadId: params.threadId } : {}),
       ...(params.replyToMessageId ? { replyToMessageId: params.replyToMessageId } : {}),
       bodyMd: text,
+      ...(params.blocks && params.blocks.length > 0 ? { blocks: params.blocks } : {}),
     })
     if (res.kind === 'err') {
       this.update({ lastError: `${res.code}: ${res.message}` })
@@ -522,6 +600,37 @@ export class ClientRoomModel {
     if (data?.seq !== undefined && this.snapshot.activeRoomId) {
       this.sendRaw({ kind: 'room.mark_read', roomId: this.snapshot.activeRoomId, upToSeq: data.seq })
     }
+  }
+
+  async searchMessages(query: string, channelId?: ChannelId): Promise<readonly MessageView[]> {
+    const clean = query.trim()
+    if (!clean) {
+      this.clearSearch()
+      return []
+    }
+    this.update({ searchQuery: clean, searchBusy: true })
+    try {
+      const res = await this.sendRoomCommand({
+        type: 'search.messages',
+        query: clean,
+        ...(channelId ? { channelId } : {}),
+        limit: 30,
+      })
+      if (res.kind === 'err') {
+        this.update({ searchBusy: false, lastError: `${res.code}: ${res.message}` })
+        return []
+      }
+      const hits = (res.data as { messages?: MessageView[] } | undefined)?.messages ?? []
+      this.update({ searchResults: hits, searchBusy: false })
+      return hits
+    } catch (err) {
+      this.update({ searchBusy: false })
+      throw err
+    }
+  }
+
+  clearSearch(): void {
+    this.update({ searchQuery: '', searchResults: null, searchBusy: false })
   }
 
   async setThreadStatus(threadId: ThreadId, status: ThreadStatus): Promise<void> {
@@ -543,6 +652,7 @@ export class ClientRoomModel {
     reviewerActorId?: ActorId
     blockedBy?: TaskId[]
     writeScopes?: string[]
+    sourceThreadId?: ThreadId
   }): Promise<TaskView> {
     const res = await this.sendRoomCommand({
       type: 'task.create',
@@ -552,6 +662,7 @@ export class ClientRoomModel {
       ...(input.reviewerActorId ? { reviewerActorId: input.reviewerActorId } : {}),
       ...(input.blockedBy && input.blockedBy.length > 0 ? { blockedBy: input.blockedBy } : {}),
       ...(input.writeScopes && input.writeScopes.length > 0 ? { writeScopes: input.writeScopes } : {}),
+      ...(input.sourceThreadId ? { sourceThreadId: input.sourceThreadId } : {}),
     })
     if (res.kind === 'err') {
       this.update({ lastError: `${res.code}: ${res.message}` })
@@ -590,6 +701,7 @@ export class ClientRoomModel {
           ...(frame.localNodeId ? { localNodeId: frame.localNodeId } : {}),
           rooms: frame.rooms,
           bindings: frame.bindings,
+          ...(frame.agentPresets && frame.agentPresets.length > 0 ? { agentPresets: frame.agentPresets } : {}),
           totalMentions,
           activeRoomId: nextActiveId,
           ...(switched ? { activeRoom: nextActiveId ? emptyActiveRoom(nextActiveId) : null, activeThreadId: null } : {}),
@@ -781,7 +893,22 @@ export class ClientRoomModel {
 
     // `payload.kind === 'evt'`
     const next = this.foldEvent(cur, payload.seq, payload.event)
-    this.update({ activeRoom: next })
+    let nextChannelUnread = this.snapshot.channelUnreadByRoom
+    if (payload.event.type === 'message.posted') {
+      const msg = payload.event.message
+      const localHumanId = this.findLocalHumanActor()?.actorId
+      if (msg.channelId !== this.snapshot.activeChannelId && msg.senderActorId !== localHumanId) {
+        const roomUnread = nextChannelUnread[roomId] ?? {}
+        nextChannelUnread = {
+          ...nextChannelUnread,
+          [roomId]: {
+            ...roomUnread,
+            [msg.channelId]: (roomUnread[msg.channelId] ?? 0) + 1,
+          },
+        }
+      }
+    }
+    this.update({ activeRoom: next, channelUnreadByRoom: nextChannelUnread })
     this.autoMarkActiveRoomRead()
   }
 

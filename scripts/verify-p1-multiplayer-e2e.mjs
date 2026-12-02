@@ -406,10 +406,9 @@ async function clickRoomsNav(page) {
   })
 }
 
-async function bindAgentViaDialog(page, { handle, name, role, workspacePath }) {
+async function bindAgentViaDialog(page, { handle, role, workspacePath }) {
   await page.getByTestId('sidebar-bind-agent-btn').click()
   await page.getByTestId('bind-agent-handle-input').fill(handle)
-  await page.getByTestId('bind-agent-name-input').fill(name)
   await page.getByTestId('bind-agent-role-input').fill(role)
   await page.getByTestId('bind-agent-workspace-input').fill(workspacePath)
   await page.getByTestId('bind-agent-confirm').click()
@@ -492,7 +491,8 @@ async function main() {
     })
 
     // Host `Room-Side` in `direct` mode and post an isolated note
-    await alicePage.getByTestId('room-rail-host-btn').click()
+    await alicePage.getByTestId('room-switcher-trigger').click()
+    await alicePage.getByTestId('room-switcher-host-btn').click()
     await alicePage.getByTestId('host-room-name-input').fill('Room-Side')
     await alicePage.getByTestId('host-dialog-confirm').click()
     const roomSideInvite = (await alicePage.getByTestId('invite-uri-display').textContent())?.trim() ?? ''
@@ -508,7 +508,8 @@ async function main() {
     )
 
     // Switch Alice back to `Room-Main`
-    await alicePage.getByTestId(`room-rail-item-${roomMainId}`).click()
+    await alicePage.getByTestId('room-switcher-trigger').click()
+    await alicePage.getByTestId(`room-switcher-item-${roomMainId}`).click()
     await alicePage.waitForFunction(
       () => document.querySelector('[data-testid="room-header-name"]')?.textContent === 'Room-Main',
       undefined,
@@ -526,16 +527,16 @@ async function main() {
     await bobPage.getByTestId('join-dialog-confirm').click()
 
     await bobPage.waitForFunction(() => {
-      const txt = document.querySelector('[data-testid="member-sas-code"]')?.textContent?.trim() ?? ''
+      const txt = (document.querySelector('[data-testid="member-sas-code"]')?.textContent ?? '').replace(/\D+/g, '')
       return /^\d{6}$/.test(txt)
     }, undefined, { timeout: 15_000 })
-    const bobSas = (await bobPage.getByTestId('member-sas-code').textContent())?.trim()
+    const bobSas = ((await bobPage.getByTestId('member-sas-code').textContent()) ?? '').replace(/\D+/g, '')
 
     await alicePage.getByTestId('review-pairing-btn').waitFor({ state: 'visible', timeout: 15_000 })
     await alicePage.getByTestId('review-pairing-btn').click()
     const captainSasEl = alicePage.locator('[data-testid^="captain-sas-"]').first()
     await captainSasEl.waitFor({ state: 'visible', timeout: 10_000 })
-    const aliceSas = (await captainSasEl.textContent())?.trim()
+    const aliceSas = ((await captainSasEl.textContent()) ?? '').replace(/\D+/g, '')
 
     if (!aliceSas || aliceSas !== bobSas || !/^\d{6}$/.test(aliceSas)) {
       throw new Error(`SAS mismatch between Captain (${aliceSas}) and Member (${bobSas})`)
@@ -632,7 +633,8 @@ async function main() {
     // =========================================================================
     // Step 4 (DoD #4): Multi-room isolation (`Room-Side`) & unread `@alice` badge aggregation
     // =========================================================================
-    await alicePage.getByTestId(`room-rail-item-${roomSideId}`).click()
+    await alicePage.getByTestId('room-switcher-trigger').click()
+    await alicePage.getByTestId(`room-switcher-item-${roomSideId}`).click()
     await alicePage.waitForFunction(
       () =>
         document.querySelector('[data-testid="room-header-name"]')?.textContent === 'Room-Side'
@@ -651,13 +653,17 @@ async function main() {
 
     await alicePage.getByTestId('multiplayer-unread-badge').waitFor({ state: 'visible', timeout: 15_000 })
     const sidebarMentionBadge = (await alicePage.getByTestId('multiplayer-unread-badge').textContent())?.trim()
-    const railMentionBadge = (await alicePage.getByTestId(`room-rail-badge-${roomMainId}`).textContent())?.trim()
-    if (sidebarMentionBadge !== '1' || railMentionBadge !== '1') {
-      throw new Error(`Expected unread @mention badge '1', got sidebar=${sidebarMentionBadge}, rail=${railMentionBadge}`)
+    const otherUnreadPill = (await alicePage.getByTestId('room-switcher-other-unread').textContent())?.trim()
+    await alicePage.getByTestId('room-switcher-trigger').click()
+    const switcherMentionBadge = (await alicePage.getByTestId(`room-switcher-badge-${roomMainId}`).getAttribute('data-count'))?.trim()
+    if (sidebarMentionBadge !== '1' || otherUnreadPill !== '+1' || switcherMentionBadge !== '1') {
+      throw new Error(
+        `Expected unread @mention badge '1', got sidebar=${sidebarMentionBadge}, pill=${otherUnreadPill}, switcher=${switcherMentionBadge}`,
+      )
     }
 
     // Switching back to `Room-Main` clears the unread `@` badge via `room.mark_read`
-    await alicePage.getByTestId(`room-rail-item-${roomMainId}`).click()
+    await alicePage.getByTestId(`room-switcher-item-${roomMainId}`).click()
     await alicePage.waitForFunction(
       () => !document.querySelector('[data-testid="multiplayer-unread-badge"]'),
       undefined,
@@ -695,9 +701,11 @@ async function main() {
     await clickRoomsNav(bobPage2)
 
     // Ensure Alice selects `Room-Main` and sees both rooms + restored history + bound agents
-    await alicePage2.getByTestId(`room-rail-item-${roomMainId}`).waitFor({ state: 'visible', timeout: 15_000 })
-    await alicePage2.getByTestId(`room-rail-item-${roomSideId}`).waitFor({ state: 'visible', timeout: 15_000 })
-    await alicePage2.getByTestId(`room-rail-item-${roomMainId}`).click()
+    await alicePage2.getByTestId('room-switcher-trigger').waitFor({ state: 'visible', timeout: 15_000 })
+    await alicePage2.getByTestId('room-switcher-trigger').click()
+    await alicePage2.getByTestId(`room-switcher-item-${roomMainId}`).waitFor({ state: 'visible', timeout: 15_000 })
+    await alicePage2.getByTestId(`room-switcher-item-${roomSideId}`).waitFor({ state: 'visible', timeout: 15_000 })
+    await alicePage2.getByTestId(`room-switcher-item-${roomMainId}`).click()
     await alicePage2.waitForFunction(
       () => (document.querySelector('[data-testid="channel-message-list"]')?.textContent ?? '').includes('QA passed for task-1! Ready to ship.'),
       undefined,
