@@ -1,6 +1,6 @@
 {
   "name": "openpals-host",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Host service, RoomHub, single-file hub-worker, RoomNode, and AgentBridge for OpenPals",
   "license": "MIT",
   "type": "module",
