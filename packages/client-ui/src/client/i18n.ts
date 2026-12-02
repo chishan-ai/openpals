@@ -232,9 +232,6 @@ export const zh = {
   handleAvailableTag: '✓ 可用',
   handleTakenTag: '已被占用',
   handleFormatTag: '支持中文、字母、数字、_ 或 -',
-  agentPresetLabel: '角色预设',
-  agentDisplayNameLabel: '显示名称',
-  agentDisplayNamePlaceholder: '例如：前端助手',
   agentRoleLabel: '职责说明',
   optionalTag: '选填',
   agentRolePlaceholder: '例如：负责结账页前端组件与接口联调',
@@ -242,11 +239,8 @@ export const zh = {
   agentWorkspacePlaceholder: '/path/to/your/local/repo',
   browseDirBtn: '浏览…',
   agentSharedDirHint: '提示：该目录已绑定其它本机 Agent，同时修改同一文件可能产生冲突',
-  agentDailyBudgetLabel: '每日自动唤醒 Token 预算上限',
-  agentDailyBudgetPlaceholder: '500000（留空不限）',
   bindSafetyNote: '代码留在本地；修改任务范围外文件或执行命令时需你在本机确认',
-  bindSandboxLockNotice: '✓ 沙箱锁定: workspace-write · 越界写入与终端命令须本机主人 ask 审批',
-  bindConfirmBtn: '完成添加',
+  bindConfirmBtn: '添加',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -483,9 +477,6 @@ export const en: Record<keyof typeof zh, string> = {
   handleAvailableTag: '✓ Available',
   handleTakenTag: 'Already taken',
   handleFormatTag: 'Letters, digits, CJK, _ or -',
-  agentPresetLabel: 'Role preset',
-  agentDisplayNameLabel: 'Display name',
-  agentDisplayNamePlaceholder: 'e.g. Frontend agent',
   agentRoleLabel: 'Role summary',
   optionalTag: 'Optional',
   agentRolePlaceholder: 'e.g. Owns checkout UI components and API integration',
@@ -493,11 +484,8 @@ export const en: Record<keyof typeof zh, string> = {
   agentWorkspacePlaceholder: '/path/to/your/local/repo',
   browseDirBtn: 'Browse…',
   agentSharedDirHint: 'Note: another local agent already uses this folder; concurrent edits may conflict',
-  agentDailyBudgetLabel: 'Daily auto-wake token limit',
-  agentDailyBudgetPlaceholder: '500000 (blank for unlimited)',
   bindSafetyNote: 'Code stays on your machine; out-of-scope edits and commands require your local approval',
-  bindSandboxLockNotice: '✓ Sandbox locked: workspace-write · Out-of-scope writes & shell commands require local approval',
-  bindConfirmBtn: 'Add agent',
+  bindConfirmBtn: 'Add',
 }
 
 export type OpenPalsLocaleKey = keyof typeof zh

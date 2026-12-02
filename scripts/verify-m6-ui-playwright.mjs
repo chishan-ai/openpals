@@ -81,7 +81,7 @@ async function clickRoomsNav(page) {
   await dismissNoticeIfPresent(page)
   await page.waitForTimeout(150)
   await page.evaluate(() => {
-    const icon = document.querySelector('[data-testid="multiplayer-sidebar-icon"]')
+    const icon = document.querySelector('[data-testid="openpals-sidebar-icon"]')
     icon?.closest('button')?.click()
   })
 }
@@ -124,7 +124,7 @@ async function main() {
     page.on('pageerror', err => pageErrors.push(`zh:${String(err)}`))
 
     await page.goto(entryUrl, { waitUntil: 'domcontentloaded' })
-    await page.getByTestId('multiplayer-sidebar-icon').waitFor({ state: 'visible', timeout: 20_000 })
+    await page.getByTestId('openpals-sidebar-icon').waitFor({ state: 'visible', timeout: 20_000 })
     await clickRoomsNav(page)
 
     // 1. Empty state -> wait briefly for DSH's async first-run "开始使用" modal, dismiss it, then Host Room 1
@@ -227,9 +227,9 @@ async function main() {
       await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
     }
     await openSessBtn.click()
-    // After `uiWorkspace.openSession`, main panel switches away from `multiplayer-workspace-page` to conversation!
+    // After `uiWorkspace.openSession`, main panel switches away from `openpals-workspace-page` to conversation!
     await page.waitForFunction(
-      () => !document.querySelector('[data-testid="multiplayer-workspace-page"]'),
+      () => !document.querySelector('[data-testid="openpals-workspace-page"]'),
       { timeout: 10_000 },
     )
 
@@ -239,7 +239,7 @@ async function main() {
     enPage.on('pageerror', err => pageErrors.push(`en:${String(err)}`))
     await enCtx.addCookies(await ctx.cookies())
     await enPage.goto(baseOrigin, { waitUntil: 'domcontentloaded' })
-    await enPage.getByTestId('multiplayer-sidebar-icon').waitFor({ state: 'visible', timeout: 15_000 })
+    await enPage.getByTestId('openpals-sidebar-icon').waitFor({ state: 'visible', timeout: 15_000 })
     await enPage.waitForTimeout(300)
     await clickRoomsNav(enPage)
     await dismissNoticeIfPresent(enPage)

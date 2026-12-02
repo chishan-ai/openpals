@@ -90,7 +90,6 @@ export function RoomDialogs(props: {
       <BindAgentDialog
         roomId={dialog.roomId}
         localWorkspaces={props.localWorkspaces}
-        agentPresets={props.agentPresets}
         ownerHandle={props.ownerHandle}
         existingHandles={props.existingHandles}
         takenByOthersHandles={props.takenByOthersHandles}

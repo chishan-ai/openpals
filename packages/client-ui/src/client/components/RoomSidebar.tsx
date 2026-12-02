@@ -233,7 +233,9 @@ export function RoomSidebar(props: {
             {roomBindings.map((b) => {
               const act = actMap.get(b.actorId)
               const needsApproval = act?.phase === 'waiting_local_approval'
-              const roleLabel = b.roleSummary || b.agentPreset || 'Standard'
+              const dirParts = b.workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/)
+              const dirLabel = dirParts[dirParts.length - 1] || b.workspacePath
+              const roleLabel = b.roleSummary || dirLabel
               return (
                 <div
                   key={b.actorId}
