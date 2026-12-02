@@ -184,7 +184,7 @@ function mergeMessagesSorted(existing: readonly MessageView[], incoming: readonl
 }
 
 /**
- * Framework-agnostic state model over `/multiplayer/ws` (L2 §4.3):
+ * Framework-agnostic state model over `/openpals/ws` (L2 §4.3):
  * Exposes a stable `HostObservable<ClientRoomUiSnapshot>` consumed by DSH slot `inject` hooks.
  */
 export class ClientRoomModel {
@@ -246,7 +246,7 @@ export class ClientRoomModel {
 
   connect(): void {
     if (this.disposed) return
-    const ws = this.openSocket('/multiplayer/ws')
+    const ws = this.openSocket('/openpals/ws')
     this.socket = ws
 
     ws.addEventListener('open', () => {

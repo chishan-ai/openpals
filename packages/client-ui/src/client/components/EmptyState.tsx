@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, StateDot, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { LocalRoomSummary, RoomId } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import { connectionToDotState } from '../styles.js'
 
 const CAPTAIN_CLI_CMD = 'npx openpals host --name my-room --tunnel'
@@ -13,7 +13,7 @@ export function EmptyState(props: {
   readonly onOpenHost: () => void
   readonly onOpenQuickTunnelHost?: () => void
   readonly onOpenJoin: () => void
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [copiedKey, setCopiedKey] = useState<'captain' | 'peer' | null>(null)
 

@@ -9,7 +9,7 @@ import type {
   ThreadStatus,
   ThreadView,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import { MessageContent } from './MessageContent.js'
 
 export function ThreadPane(props: {
@@ -24,7 +24,7 @@ export function ThreadPane(props: {
   readonly onToggleStatus?: (next: ThreadStatus) => Promise<void>
   readonly onSelectTask?: (taskId: TaskId) => void
   readonly onClose: () => void
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)

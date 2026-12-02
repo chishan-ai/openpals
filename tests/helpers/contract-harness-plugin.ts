@@ -96,7 +96,7 @@ export class ContractHarnessService extends Service {
 
     this.ctx.inject(['webServer'], (webCtx) => {
       webCtx.effect(() => webCtx.webServer.registerUpgrade({
-        path: '/multiplayer/ws',
+        path: '/openpals/ws',
         auth: 'required',
         handler: (_req, socket, _head, peer) => {
           if (!isOwnerPeer(peer)) {
@@ -110,7 +110,7 @@ export class ContractHarnessService extends Service {
     this.ctx.inject(['commands'], (cmdCtx) => {
       const disposeCmd = registerSlashCommand(cmdCtx, {
         name: 'room',
-        description: 'Manage multiplayer collaboration rooms',
+        description: 'Manage OpenPals collaboration rooms',
         input: { hint: 'host <name> | join <invite> | invite [room] | open' },
         handler: async ({ rawInput }) => {
           const trimmed = rawInput.trim()
@@ -144,7 +144,7 @@ export class ContractHarnessService extends Service {
     }
 
     const identity = [
-      `You are connected to multiplayer room "${binding.roomName}" (${binding.roomId}).`,
+      `You are connected to OpenPals room "${binding.roomName}" (${binding.roomId}).`,
       binding.resident
         ? `Your room handle is "@${binding.handle}" (resident room agent).`
         : `Your room handle is "@${binding.handle}" (member agent owned by human "@${binding.ownerHandle}").`,

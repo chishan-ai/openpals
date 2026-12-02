@@ -155,7 +155,7 @@ export class RoomManager {
   constructor(private readonly opts: RoomManagerOptions) {
     this.ctx = opts.ctx
     this.now = opts.now ?? (() => Date.now())
-    this.dataDir = opts.dataDir ?? join(process.env['DSH_HOME'] ?? join(homedir(), '.dsh'), 'multiplayer')
+    this.dataDir = opts.dataDir ?? join(process.env['DSH_HOME'] ?? join(homedir(), '.dsh'), 'openpals')
     ensurePrivateDir(this.dataDir)
 
     this.defaultName = opts.displayName?.trim() || defaultDisplayName()
@@ -247,7 +247,7 @@ export class RoomManager {
           })
         }
       } catch (err) {
-        this.ctx.logger?.warn?.(`multiplayer: failed auto-connecting room ${entry.roomId}: ${String(err)}`)
+        this.ctx.logger?.warn?.(`openpals: failed auto-connecting room ${entry.roomId}: ${String(err)}`)
       }
     }
 

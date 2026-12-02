@@ -394,7 +394,7 @@ export const HubToPeerFrameSchema = z.union([
 export type HubToPeerFrame = z.infer<typeof HubToPeerFrameSchema>
 
 // ============================================================================
-// 3. Local Browser Multiplexed Channel (`/multiplayer/ws`, L1 v6.3 §5.4)
+// 3. Local Browser Multiplexed Channel (`/openpals/ws`, L1 v6.3 §5.4)
 // ============================================================================
 
 export const BrowserDownstreamFrameSchema = z.union([

@@ -73,14 +73,14 @@ const HostConfigSchema: z<Config> = z.object({
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    multiplayer: MultiplayerHostService
+    openpals: OpenPalsHostService
   }
 }
 
 /**
- * Cordis Host service wrapping `RoomManager` and `BrowserChannel` (`ctx.multiplayer`, L2 §2.2).
+ * Cordis Host service wrapping `RoomManager` and `BrowserChannel` (`ctx.openpals`, L2 §2.2).
  */
-export class MultiplayerHostService extends Service {
+export class OpenPalsHostService extends Service {
   static inject = HOST_INJECT
   static Config = HostConfigSchema
 
@@ -90,8 +90,8 @@ export class MultiplayerHostService extends Service {
   lastSlashCommand = ''
 
   constructor(ctx: Context, public readonly config: Config) {
-    super(ctx, 'multiplayer')
-    this.dataDir = config.dataDir ?? join(process.env['DSH_HOME'] ?? join(homedir(), '.dsh'), 'multiplayer')
+    super(ctx, 'openpals')
+    this.dataDir = config.dataDir ?? join(process.env['DSH_HOME'] ?? join(homedir(), '.dsh'), 'openpals')
     ensurePrivateDir(this.dataDir)
     this.manager = new RoomManager({
       ctx,
@@ -185,10 +185,10 @@ export class MultiplayerHostService extends Service {
       }
     })
 
-    // Mount multiplexed owner-only `/multiplayer/ws` `BrowserChannel` (L1 §5.4, L2 §2.10)
+    // Mount multiplexed owner-only `/openpals/ws` `BrowserChannel` (L1 §5.4, L2 §2.10)
     this.ctx.inject(['webServer'], (webCtx) => {
       webCtx.effect(() => webCtx.webServer.registerUpgrade({
-        path: '/multiplayer/ws',
+        path: '/openpals/ws',
         auth: 'required',
         handler: (req, socket, head, peer) => {
           this.browserChannel.handleUpgrade(req, socket, head, peer)
@@ -198,4 +198,4 @@ export class MultiplayerHostService extends Service {
   }
 }
 
-export default MultiplayerHostService
+export default OpenPalsHostService

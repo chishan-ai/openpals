@@ -29,7 +29,7 @@ import {
   readSecretInviteLine,
   stripInviteFragmentForLog,
 } from '../packages/bundle/lib/index.js'
-import MultiplayerHostService from '../packages/host/lib/index.js'
+import OpenPalsHostService from '../packages/host/lib/index.js'
 import { ClientRoomModel, suggestAgentHandle } from '../packages/client-ui/src/client/model.js'
 
 function wrapWs(url: string): ConnectionWebSocket {
@@ -154,7 +154,7 @@ describe('M6b TaskBoard/MemberPanel/BindAgent Model Actions & Bundle CLI (T1/T2)
     await ctx.plugin(AgentLoop, { agents: [] })
     await ctx.plugin(SessionTitleService, { fallbackMaxWords: 8, fallbackMaxBytes: 80, maxTitleBytes: 200 })
 
-    await ctx.plugin(MultiplayerHostService, {
+    await ctx.plugin(OpenPalsHostService, {
       dataDir: join(rootDir, 'multiplayer'),
       displayName,
       listenHost: '127.0.0.1',

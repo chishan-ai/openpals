@@ -240,7 +240,7 @@ export class CloudflaredQuickTunnelManager implements TunnelProvider {
     mkdirSync(binDir, { recursive: true, mode: 0o700 })
     const finalPath = join(binDir, asset.binName)
 
-    this.opts.logger?.info?.(`multiplayer: downloading cloudflared runtime from ${asset.url}`)
+    this.opts.logger?.info?.(`openpals: downloading cloudflared runtime from ${asset.url}`)
     const resp = await fetch(asset.url, { redirect: 'follow' })
     if (!resp.ok) {
       throw new Error(`Failed downloading cloudflared (${resp.status} ${resp.statusText})`)
@@ -396,7 +396,7 @@ export class CloudflaredQuickTunnelManager implements TunnelProvider {
           this.endpoint = undefined
           this.activeOriginUrl = undefined
           this.opts.logger?.warn?.(
-            `multiplayer: cloudflared tunnel exited (code=${String(code)}, signal=${String(sig)})`,
+            `openpals: cloudflared tunnel exited (code=${String(code)}, signal=${String(sig)})`,
           )
         }
       })

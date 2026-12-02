@@ -26,7 +26,7 @@ import { z } from 'zod'
 
 const Base64UrlSchema = z.string().regex(/^[A-Za-z0-9_-]+$/).max(4096)
 
-/** `$DSH_HOME/multiplayer/identity.json` (0600, L1 §2). */
+/** `$DSH_HOME/openpals/identity.json` (0600, L1 §2). */
 export const IdentityFileSchema = z.object({
   v: z.literal(1),
   nodeId: NodeIdSchema,

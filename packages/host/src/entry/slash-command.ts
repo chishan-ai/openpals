@@ -14,7 +14,7 @@ export function mountRoomSlashCommand(
 ): (() => void) | undefined {
   return registerSlashCommand(ctx, {
     name: 'room',
-    description: 'Manage multiplayer collaboration rooms',
+    description: 'Manage OpenPals collaboration rooms',
     input: { hint: 'host [--tunnel] <name> | join <invite> | invite [room] | open' },
     handler: async ({ rawInput }) => {
       const trimmed = rawInput.trim()

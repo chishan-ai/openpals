@@ -7,7 +7,7 @@ import {
   type LocalWorkspaceSummary,
   type RoomId,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import { suggestAgentHandle } from '../model.js'
 import { ModalHeaderRow } from './RoomDialogs.js'
 
@@ -38,7 +38,7 @@ export function BindAgentDialog(props: {
     agentPreset?: string
     dailyTokenLimit?: number
   }) => Promise<unknown>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const workspaces = props.localWorkspaces ?? []
   const presets = props.agentPresets ?? []

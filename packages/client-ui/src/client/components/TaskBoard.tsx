@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, Input, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActorView, TaskDepView, TaskId, TaskStatus, TaskTransition, TaskView } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 
 function scopesOverlap(aRaw: string, bRaw: string): boolean {
   const a = aRaw.replace(/^\/+|\/+$/g, '')
@@ -27,7 +27,7 @@ function computeOverlapWarnings(task: TaskView, allTasks: readonly TaskView[], a
   return [...new Set(warnings)]
 }
 
-function statusLabelKey(st: Exclude<TaskStatus, 'deleted'>, ready: boolean, hasDeps: boolean): MultiplayerLocaleKey {
+function statusLabelKey(st: Exclude<TaskStatus, 'deleted'>, ready: boolean, hasDeps: boolean): OpenPalsLocaleKey {
   switch (st) {
     case 'pending':
       return !ready && hasDeps ? 'statusPendingBlocked' : 'statusPending'
@@ -70,7 +70,7 @@ export function TaskBoard(props: {
     blockedBy?: TaskId[]
   }) => Promise<unknown>
   readonly onTransitionTask: (taskId: TaskId, expectedRevision: number, transition: TaskTransition) => Promise<void>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [doneExpanded, setDoneExpanded] = useState(false)
   const [subject, setSubject] = useState('')

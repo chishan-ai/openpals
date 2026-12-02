@@ -16,11 +16,11 @@ import type {
   MessageView,
   ThreadId,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import type { InspectorTab } from '../model.js'
 import { connectionToDotState, formatHHMM, formatSasDisplay } from '../styles.js'
 
-function connectionLabelKey(conn: LocalRoomSummary['connection']): MultiplayerLocaleKey {
+function connectionLabelKey(conn: LocalRoomSummary['connection']): OpenPalsLocaleKey {
   switch (conn) {
     case 'hosting':
       return 'statusHosting'
@@ -54,7 +54,7 @@ export function RoomHeader(props: {
   readonly onLeaveOrStop: () => void
   readonly onResumeHosting?: () => void
   readonly onOpenInspector: (tab: 'tasks' | 'members') => void
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const { summary, t } = props
   const [searchOpen, setSearchOpen] = useState(false)

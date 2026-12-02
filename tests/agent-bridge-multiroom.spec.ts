@@ -30,7 +30,7 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import ApprovalService, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { WorkingDirectoryService } from '@deepseek-ai/dsh-working-directory'
 import { DEFAULT_GENERAL_CHANNEL_ID, type Handle } from 'openpals-protocol'
-import MultiplayerHostService, { type Config as HostConfig } from '../packages/host/lib/index.js'
+import OpenPalsHostService, { type Config as HostConfig } from '../packages/host/lib/index.js'
 
 type StepResponder = (req: GenerateOptions, callIndex: number) => StreamChunk[] | Promise<StreamChunk[]>
 
@@ -253,7 +253,7 @@ async function createHostInstance(opts: {
     },
   }))
 
-  await ctx.plugin(MultiplayerHostService, {
+  await ctx.plugin(OpenPalsHostService, {
     dataDir: mpDataDir,
     displayName: opts.displayName,
     listenHost: '127.0.0.1',
@@ -265,7 +265,7 @@ async function createHostInstance(opts: {
 
   return {
     ctx,
-    mp: ctx.multiplayer,
+    mp: ctx.openpals,
     adapter,
     rootDir,
     sessionsDir,

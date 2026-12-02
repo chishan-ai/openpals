@@ -54,7 +54,7 @@ export function buildReservedRoomSessionId(roomId: RoomId, actorId: ActorId): st
 }
 
 /**
- * `$DSH_HOME/multiplayer/bindings.json` (`0600`, L1 §2):
+ * `$DSH_HOME/openpals/bindings.json` (`0600`, L1 §2):
  * Keyed by `(roomId, actorId)` with mandatory distinct `SessionId`s across keys and
  * live `sharedWorkspace` overlap detection across active bindings.
  */

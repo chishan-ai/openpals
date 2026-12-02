@@ -8,7 +8,7 @@ import type {
   NodeView,
   RoomId,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import {
   activityToDotState,
   computeBrowserPubKeyShortFp,
@@ -27,7 +27,7 @@ export function MemberPanel(props: {
   readonly isCaptain: boolean
   readonly online: boolean
   readonly onKickNode: (nodeId: NodeId) => Promise<void>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [fpMap, setFpMap] = useState<Record<string, string>>({})
   const onlineSet = new Set(props.onlineNodeIds)

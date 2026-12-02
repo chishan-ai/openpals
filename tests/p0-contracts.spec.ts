@@ -283,9 +283,9 @@ async function createFullHarness(opts: {
 }
 
 describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
-  it('V2: rejects non-owner peer (e.g. share-viewer) on /multiplayer/ws with 403', async () => {
+  it('V2: rejects non-owner peer (e.g. share-viewer) on /openpals/ws with 403', async () => {
     const { upgrades } = await createFullHarness()
-    const route = upgrades.get('/multiplayer/ws')
+    const route = upgrades.get('/openpals/ws')
     expect(route).toBeDefined()
     expect(isOwnerPeer(undefined)).toBe(false)
     expect(isOwnerPeer({ principal: { kind: 'share-viewer' } } as unknown as PeerScope)).toBe(false)
@@ -577,7 +577,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     // 3. Prompt ordering & `required: true` context survival
     const assembled = await h.ctx.systemPrompt.assemble({ agent: memberAgent, scope: memberAgent })
     const promptText = renderPrompt(assembled)
-    expect(promptText).toContain('You are a member of a multiplayer room')
+    expect(promptText).toContain('You are a member of an OpenPals room')
 
     const ctxNames = assembled.contexts.map(c => c.name)
     const subIdx = ctxNames.indexOf('subagent:identity')

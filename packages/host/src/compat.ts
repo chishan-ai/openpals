@@ -57,7 +57,7 @@ export type RoomAgentActivityPhase =
   | 'waiting_local_approval'
   | 'budget_paused'
 
-export const ROOM_POLICY_TEXT = `You are a member of a multiplayer room shared by several people, each running their own agents on their own machines.
+export const ROOM_POLICY_TEXT = `You are a member of an OpenPals room shared by several people, each running their own agents on their own machines.
 
 - Code is shared through Git, not through the room. Report branches, commits and pull requests in messages or on tasks.
 - Coordinate through the shared task board. Workflow: room_task_list, room_task_get, claim with the current revision, do the work, then complete, submit_review or handoff.
@@ -94,7 +94,7 @@ export function registerScopedRoomTools(agentCtx: Context, tools: readonly ToolD
   }
 }
 
-/** Verify `/multiplayer/ws` upgrade peer belongs to the local Host owner (L2 §2.8, §2.10). */
+/** Verify `/openpals/ws` upgrade peer belongs to the local Host owner (L2 §2.8, §2.10). */
 export function isOwnerPeer(peer: PeerScope | undefined): boolean {
   return peer?.principal.kind === 'owner'
 }

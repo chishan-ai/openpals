@@ -72,7 +72,7 @@ function buildRoomIdentityPrompt(params: {
   resident?: boolean
 }): string {
   return [
-    `You are connected to multiplayer room "${params.roomName}" (${params.roomId}).`,
+    `You are connected to OpenPals room "${params.roomName}" (${params.roomId}).`,
     params.resident
       ? `Your room handle is "@${params.handle}" (resident room agent).`
       : `Your room handle is "@${params.handle}" (member agent owned by human "@${params.ownerHandle ?? 'owner'}").`,
@@ -387,7 +387,7 @@ export class AgentBridge {
     const next = prev
       .then(() => this.deliverBucket(bucket))
       .catch((err) => {
-        this.ctx.logger?.warn?.(`multiplayer: failed delivering wake to ${actorKey}: ${String(err)}`)
+        this.ctx.logger?.warn?.(`openpals: failed delivering wake to ${actorKey}: ${String(err)}`)
       })
       .finally(() => {
         if (this.deliveryQueues.get(actorKey) === next) {

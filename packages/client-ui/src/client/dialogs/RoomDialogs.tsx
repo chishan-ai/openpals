@@ -11,7 +11,7 @@ import type {
   NodeId,
   RoomId,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
 import {
   formatCountdownMMSS,
@@ -87,7 +87,7 @@ export function RoomDialogs(props: {
     dailyTokenLimit?: number
   }) => Promise<unknown>
   readonly onPickDirectory?: () => Promise<string | null>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const { dialog, t } = props
   if (!dialog) return null
@@ -161,7 +161,7 @@ function HostRoomDialog(props: {
   readonly initialName?: string
   readonly onClose: () => void
   readonly onSubmit: (input: { name: string; mode: InviteMode; relayUrl?: string }) => Promise<unknown>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [name, setName] = useState(props.initialName ?? '')
   const [mode, setMode] = useState<InviteMode>(props.initialMode ?? 'direct')
@@ -290,7 +290,7 @@ function HostRoomDialog(props: {
 function JoinRoomDialog(props: {
   readonly onClose: () => void
   readonly onSubmit: (input: { inviteUri: string; displayName?: string }) => Promise<unknown>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [inviteUri, setInviteUri] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -393,7 +393,7 @@ function InviteDialog(props: {
   readonly onClose: () => void
   readonly onCreateInvite: (roomId: RoomId) => Promise<string>
   readonly onRevokeInvites: (roomId: RoomId, rotatePsk: boolean) => Promise<void>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [invite, setInvite] = useState(props.initialInvite ?? '')
   const [copied, setCopied] = useState(false)
@@ -628,7 +628,7 @@ function PairingDialog(props: {
   readonly summary: LocalRoomSummary | undefined
   readonly onClose: () => void
   readonly onDecidePairing: (roomId: RoomId, nodeId: NodeId, approve: boolean) => Promise<void>
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const { summary, t } = props
   const isCaptain = summary?.role === 'captain'

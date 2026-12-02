@@ -17,30 +17,30 @@ import { RoomSidebar } from './components/RoomSidebar.js'
 import { TaskBoard } from './components/TaskBoard.js'
 import { ThreadPane } from './components/ThreadPane.js'
 import { RoomDialogs } from './dialogs/RoomDialogs.js'
-import { en, zh, type MultiplayerLocaleKey } from './i18n.js'
+import { en, zh, type OpenPalsLocaleKey } from './i18n.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
 import { suggestAgentHandle } from './dialogs/BindAgentDialog.js'
-import { installMultiplayerStyles } from './styles.js'
+import { installOpenPalsStyles } from './styles.js'
 
-export { ClientRoomModel, suggestAgentHandle, type ClientRoomUiSnapshot, type MultiplayerLocaleKey }
+export { ClientRoomModel, suggestAgentHandle, type ClientRoomUiSnapshot, type OpenPalsLocaleKey }
 
 interface UiWorkspaceBridge {
   openSession(sessionId: string): void
   pickDirectory?(): Promise<string | null>
 }
 
-const NS = 'multiplayer'
-const PANEL_ID = 'multiplayer' as MainPanelId
+const NS = 'openpals'
+const PANEL_ID = 'openpals' as MainPanelId
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
-    multiplayer: MultiplayerLocaleKey
+    openpals: OpenPalsLocaleKey
   }
 }
 
-function MultiplayerSidebarIcon({ size }: PropsRuntime<'sidebar.panellist'>) {
+function OpenPalsSidebarIcon({ size }: PropsRuntime<'sidebar.panellist'>) {
   return (
-    <svg data-testid="multiplayer-sidebar-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg data-testid="openpals-sidebar-icon" width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="5.5" cy="5.5" r="2.25" stroke="currentColor" strokeWidth="1.3" />
       <circle cx="11" cy="6" r="1.85" stroke="currentColor" strokeWidth="1.3" />
       <path d="M2.2 13c0-1.9 1.5-3.3 3.3-3.3s3.3 1.4 3.3 3.3" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
@@ -55,10 +55,10 @@ interface TrailingInjected {
 
 type TrailingProps = PropsRuntime<'sidebar.panellist.trailing'> & InjectFace<TrailingInjected>
 
-function MultiplayerSidebarTrailing({ useRoomState }: TrailingProps) {
+function OpenPalsSidebarTrailing({ useRoomState }: TrailingProps) {
   const count = useRoomState(s => s.totalMentions)
   if (count <= 0) return null
-  return <span data-testid="multiplayer-unread-badge">{count}</span>
+  return <span data-testid="openpals-unread-badge">{count}</span>
 }
 
 interface WorkspaceInjected {
@@ -67,7 +67,7 @@ interface WorkspaceInjected {
   readonly getUiWorkspace: () => UiWorkspaceBridge | undefined
 }
 
-type WorkspaceProps = PropsRuntime<'main'> & InjectFace<WorkspaceInjected> & PropsLocale<'multiplayer'>
+type WorkspaceProps = PropsRuntime<'main'> & InjectFace<WorkspaceInjected> & PropsLocale<'openpals'>
 
 function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: WorkspaceProps) {
   const state = useRoomState(s => s)
@@ -109,10 +109,10 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
   const inspectorMemberCount = activeRoom?.actors.filter(a => a.enabled).length ?? 0
 
   return (
-    <div data-testid="multiplayer-workspace-page" className="mp-root">
+    <div data-testid="openpals-workspace-page" className="mp-root">
       {state.lastError && (
         <div
-          data-testid="multiplayer-error-banner"
+          data-testid="openpals-error-banner"
           className="mp-hairline-b"
           style={{
             padding: '6px 16px',
@@ -403,14 +403,14 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
 export const inject = ['slots', 'locale', 'connection']
 
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => installMultiplayerStyles(), 'multiplayer-ui: styles')
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'multiplayer-ui: dictionaries')
+  ctx.effect(() => installOpenPalsStyles(), 'openpals-ui: styles')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'openpals-ui: dictionaries')
   const t = ctx.locale.bind(NS)
   const connection = (ctx as ClientContext & { readonly connection: ConnectionHandle }).connection
 
   let uiWorkspaceRef: UiWorkspaceBridge | undefined
   const model = new ClientRoomModel(path => connection.openWebSocket(path))
-  ctx.effect(() => () => model.dispose(), 'multiplayer-ui: ws model')
+  ctx.effect(() => () => model.dispose(), 'openpals-ui: ws model')
 
   ctx.inject(['uiWorkspace'], (wsCtx) => {
     uiWorkspaceRef = (wsCtx as unknown as { readonly uiWorkspace?: UiWorkspaceBridge }).uiWorkspace
@@ -427,13 +427,13 @@ export function apply(ctx: ClientContext): void {
     order: 15,
     locale: NS,
     label: () => t('panel'),
-  }, MultiplayerSidebarIcon)), 'multiplayer-ui: panellist icon')
+  }, OpenPalsSidebarIcon)), 'openpals-ui: panellist icon')
 
   ctx.effect(() => ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
     name: 'sidebar.panellist.trailing',
     id: PANEL_ID,
     inject: (): TrailingInjected => ({ hooks: { roomState: model.observable } }),
-  }, MultiplayerSidebarTrailing)), 'multiplayer-ui: panellist badge')
+  }, OpenPalsSidebarTrailing)), 'openpals-ui: panellist badge')
 
   ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
     name: 'main',
@@ -444,5 +444,5 @@ export function apply(ctx: ClientContext): void {
       model,
       getUiWorkspace: () => uiWorkspaceRef,
     }),
-  }, RoomWorkspacePage)), 'multiplayer-ui: main page')
+  }, RoomWorkspacePage)), 'openpals-ui: main page')
 }

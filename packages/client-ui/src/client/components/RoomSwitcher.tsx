@@ -7,10 +7,10 @@ import {
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { LocalRoomSummary, RoomId } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import { connectionToDotState, roomInitials } from '../styles.js'
 
-function modeLabel(mode: LocalRoomSummary['mode'], t: (k: MultiplayerLocaleKey) => string): string {
+function modeLabel(mode: LocalRoomSummary['mode'], t: (k: OpenPalsLocaleKey) => string): string {
   switch (mode) {
     case 'relay':
       return t('switcherModeRelay')
@@ -29,7 +29,7 @@ export function RoomSwitcher(props: {
   readonly onOpenHost: () => void
   readonly onOpenJoin: () => void
   readonly onLeaveOrStop: () => void
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const { activeSummary, t } = props
   const [open, setOpen] = useState(false)

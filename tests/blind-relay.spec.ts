@@ -35,7 +35,7 @@ import {
   startBlindRelayServer,
   type ObservedRelayFrame,
 } from '../packages/relay/lib/index.js'
-import MultiplayerHostService, {
+import OpenPalsHostService, {
   RelayConnectError,
   RelayTransport,
   type Config as HostConfig,
@@ -207,7 +207,7 @@ async function createRelayHostInstance(opts: {
 
   ctx.llm.registerAdapter(['mock'], new ScriptedModelAdapter(opts.responder ?? (() => textChunks('ack'))))
 
-  await ctx.plugin(MultiplayerHostService, {
+  await ctx.plugin(OpenPalsHostService, {
     dataDir: mpDataDir,
     displayName: opts.displayName,
     listenPort: 0,
@@ -219,7 +219,7 @@ async function createRelayHostInstance(opts: {
 
   return {
     ctx,
-    mp: ctx.multiplayer,
+    mp: ctx.openpals,
     rootDir,
     repoDir,
   }

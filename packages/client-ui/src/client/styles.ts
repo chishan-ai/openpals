@@ -5,7 +5,7 @@ const STYLE_ATTR = 'data-openpals-styles'
 let styleRefCount = 0
 let styleElement: HTMLStyleElement | null = null
 
-const MULTIPLAYER_CSS = `
+const OPENPALS_CSS = `
 body {
   --mp-elevation-panel: 0 1px 3px 0 rgba(15, 18, 23, 0.06), 0 0 0 0.5px rgba(15, 18, 23, 0.06);
   --mp-elevation-soft: 0 2px 4px 0 rgba(15, 18, 23, 0.03), 0 6px 18px -2px rgba(15, 18, 23, 0.06), 0 0 0 0.5px rgba(15, 18, 23, 0.08);
@@ -455,7 +455,7 @@ body[data-ds-dark-theme] .mp-segmented-item[data-active='true'] {
 }
 `
 
-export function installMultiplayerStyles(): () => void {
+export function installOpenPalsStyles(): () => void {
   if (typeof document === 'undefined') {
     return () => {}
   }
@@ -467,7 +467,7 @@ export function installMultiplayerStyles(): () => void {
     } else {
       styleElement = document.createElement('style')
       styleElement.setAttribute(STYLE_ATTR, '1')
-      styleElement.textContent = MULTIPLAYER_CSS
+      styleElement.textContent = OPENPALS_CSS
       document.head.appendChild(styleElement)
     }
   }

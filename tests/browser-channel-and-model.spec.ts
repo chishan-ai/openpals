@@ -27,7 +27,7 @@ import {
   type BrowserDownstreamFrame,
   type Handle,
 } from 'openpals-protocol'
-import MultiplayerHostService from '../packages/host/lib/index.js'
+import OpenPalsHostService from '../packages/host/lib/index.js'
 import { ClientRoomModel } from '../packages/client-ui/src/client/model.js'
 
 function wrapNodeWebSocketAsClient(url: string): ConnectionWebSocket {
@@ -147,7 +147,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(AgentLoop, { agents: [] })
 
-    await ctx.plugin(MultiplayerHostService, {
+    await ctx.plugin(OpenPalsHostService, {
       dataDir: join(rootDir, 'multiplayer'),
       displayName,
       listenHost: '127.0.0.1',
@@ -166,7 +166,11 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
         return
       }
       const roleHeader = req.headers['x-test-principal'] ?? 'owner'
-      void route.handler(req, socket, head, { principal: { kind: roleHeader } } as never)
+      if (roleHeader === 'omit') {
+        void (route.handler as (req: unknown, socket: unknown, head: unknown) => void)(req, socket, head)
+      } else {
+        void route.handler(req, socket, head, { principal: { kind: roleHeader } } as never)
+      }
     })
 
     const port = await new Promise<number>((resolve) => {
@@ -180,7 +184,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
       ctx,
       rootDir,
       httpServer,
-      mp: ctx.multiplayer,
+      mp: ctx.openpals,
       repoDir,
       upgradeRoutes,
       wsBaseUrl: `ws://127.0.0.1:${port}`,
@@ -189,7 +193,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
 
   it('enforces BrowserChannel security: rejects non-owner peers, blocks actorId spoofing & wake.ack, strips causeSeqs, and cleans up subscriptions on room switch', async () => {
     const host = await spawnHostWithHttpUpgrade('Alice')
-    const route = host.upgradeRoutes.get('/multiplayer/ws')!
+    const route = host.upgradeRoutes.get('/openpals/ws')!
 
     // 1. Non-owner peer (`share-viewer`) is rejected with `403 Forbidden`
     const written: Buffer[] = []
@@ -209,6 +213,61 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     expect(socketDestroyed).toBe(true)
     expect(Buffer.concat(written).toString('utf8')).toContain('403 Forbidden')
 
+    // 1b. Legacy DSH 0.2.2-rc.x (no peer arg): rejects non-loopback or untrusted Origin, allows loopback + dsh-app://app
+    const writtenRemote: Buffer[] = []
+    let remoteDestroyed = false
+    const fakeRemoteSock = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        writtenRemote.push(Buffer.from(chunk))
+        cb()
+      },
+      destroy(_err, cb) {
+        remoteDestroyed = true
+        cb(null)
+      },
+    })
+    await (route.handler as (req: unknown, socket: unknown, head: unknown) => void)(
+      { socket: { remoteAddress: '10.0.0.5' }, headers: { origin: 'dsh-app://app' } },
+      fakeRemoteSock,
+      Buffer.alloc(0),
+    )
+    expect(remoteDestroyed).toBe(true)
+    expect(Buffer.concat(writtenRemote).toString('utf8')).toContain('403 Forbidden')
+
+    const writtenEvil: Buffer[] = []
+    let evilDestroyed = false
+    const fakeEvilSock = new Duplex({
+      read() {},
+      write(chunk, _enc, cb) {
+        writtenEvil.push(Buffer.from(chunk))
+        cb()
+      },
+      destroy(_err, cb) {
+        evilDestroyed = true
+        cb(null)
+      },
+    })
+    await (route.handler as (req: unknown, socket: unknown, head: unknown) => void)(
+      { socket: { remoteAddress: '127.0.0.1' }, headers: { origin: 'https://evil.example' } },
+      fakeEvilSock,
+      Buffer.alloc(0),
+    )
+    expect(evilDestroyed).toBe(true)
+    expect(Buffer.concat(writtenEvil).toString('utf8')).toContain('403 Forbidden')
+
+    const legacyWs = new WebSocket(`${host.wsBaseUrl}/openpals/ws`, {
+      headers: { 'x-test-principal': 'omit', origin: 'dsh-app://app' },
+    })
+    const legacyFirstFrame = await new Promise<BrowserDownstreamFrame>((resolve, reject) => {
+      legacyWs.once('error', reject)
+      legacyWs.once('message', raw => {
+        resolve(BrowserDownstreamFrameSchema.parse(JSON.parse(String(raw))))
+      })
+    })
+    expect(legacyFirstFrame.kind).toBe('registry.snapshot')
+    legacyWs.close()
+
     // 2. Host two rooms (R1 & R2) and bind a local private agent `@a1-fe` in R1
     const r1 = await host.mp.hostRoom({ name: 'Sec-R1', mode: 'direct' })
     const r2 = await host.mp.hostRoom({ name: 'Sec-R2', mode: 'direct' })
@@ -222,7 +281,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
 
     // Connect raw owner WebSocket to inspect downstream frames directly (attach `message` BEFORE `open`!)
     const frames: BrowserDownstreamFrame[] = []
-    const ws = new WebSocket(`${host.wsBaseUrl}/multiplayer/ws`)
+    const ws = new WebSocket(`${host.wsBaseUrl}/openpals/ws`)
     ws.on('message', (raw) => {
       const parsed = BrowserDownstreamFrameSchema.parse(JSON.parse(String(raw)))
       frames.push(parsed)

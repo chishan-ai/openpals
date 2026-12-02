@@ -21,7 +21,7 @@ import type {
   ThreadId,
   ThreadView,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import {
   activityToDotState,
   actorAvatarLabel,
@@ -34,7 +34,7 @@ function activityBannerDescription(
   act: AgentActivityState,
   actor: ActorView | undefined,
   owner: ActorView | undefined,
-  t: (k: MultiplayerLocaleKey) => string,
+  t: (k: OpenPalsLocaleKey) => string,
 ): string {
   const handle = `@${actor?.handle ?? act.actorId}`
   const ownerPart = owner ? ` (@${owner.handle})` : ''
@@ -69,7 +69,7 @@ export function ChannelView(props: {
   readonly onStartReplyThread: (rootMessageId: MessageId) => void
   readonly onSelectTask?: (taskId: TaskId) => void
   readonly onQuickNewTask?: () => void
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)

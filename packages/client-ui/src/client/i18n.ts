@@ -548,4 +548,4 @@ export const en: Record<keyof typeof zh, string> = {
   bindConfirmBtn: 'Add agent',
 }
 
-export type MultiplayerLocaleKey = keyof typeof zh
+export type OpenPalsLocaleKey = keyof typeof zh

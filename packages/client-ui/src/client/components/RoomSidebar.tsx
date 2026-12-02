@@ -9,12 +9,12 @@ import type {
   NodeId,
   RoomId,
 } from 'openpals-protocol'
-import type { MultiplayerLocaleKey } from '../i18n.js'
+import type { OpenPalsLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState } from '../model.js'
 import { activityToDotState } from '../styles.js'
 import { RoomSwitcher } from './RoomSwitcher.js'
 
-function shortPhaseText(phase: AgentActivityPhase | undefined, t: (k: MultiplayerLocaleKey) => string): string {
+function shortPhaseText(phase: AgentActivityPhase | undefined, t: (k: OpenPalsLocaleKey) => string): string {
   switch (phase) {
     case 'thinking':
     case 'running_tool':
@@ -49,7 +49,7 @@ export function RoomSidebar(props: {
   readonly onOpenBindAgent: () => void
   readonly onUnbindAgent: (actorId: ActorId) => void
   readonly onOpenAgentSession?: (actorId: ActorId) => void
-  readonly t: (k: MultiplayerLocaleKey) => string
+  readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [newChannel, setNewChannel] = useState('')
   const [creating, setCreating] = useState(false)

@@ -21,9 +21,37 @@ interface ClientConnState {
   unsubActiveRoom: (() => void) | undefined
 }
 
+function isLoopbackRemoteAddress(addr: string | undefined): boolean {
+  if (!addr) return false
+  return addr === '::1' || addr.startsWith('127.') || addr.startsWith('::ffff:127.')
+}
+
+function isTrustedLoopbackUpgrade(req: IncomingMessage | undefined): boolean {
+  if (!req || !isLoopbackRemoteAddress(req.socket?.remoteAddress)) {
+    return false
+  }
+  const origin = req.headers?.origin
+  if (typeof origin === 'string' && origin.length > 0) {
+    if (origin === 'dsh-app://app') return true
+    try {
+      const parsed = new URL(origin)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return false
+      }
+      const host = parsed.hostname.toLowerCase()
+      return host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.')
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 /**
- * Local owner-only multiplexed browser channel on `/multiplayer/ws` (L1 §5.4, L2 §2.10):
+ * Local owner-only multiplexed browser channel on `/openpals/ws` (L1 §5.4, L2 §2.10):
  * - Enforces `isOwnerPeer(peer)` on HTTP upgrade (`403 Forbidden` otherwise).
+ * - On legacy DSH `0.2.2-rc.x` hosts where `registerUpgrade` omits `peer`, allows only loopback
+ *   upgrades from trusted local origins (`dsh-app://app` or loopback HTTP/HTTPS).
  * - Sends `registry.snapshot` on open, `registry.updated` / `bindings.updated` on changes,
  *   and streams `room.sync` + `room.push` ONLY for the client's `activeRoomId`.
  * - Enforces strict `room.cmd` security: local human `actorId` only, strips `causeSeqs`, rejects `wake.ack`.
@@ -97,7 +125,10 @@ export class BrowserChannel {
       socket.destroy()
       return
     }
-    if (!isOwnerPeer(peer as Parameters<typeof isOwnerPeer>[0])) {
+    const authorized = peer !== undefined
+      ? isOwnerPeer(peer as Parameters<typeof isOwnerPeer>[0])
+      : isTrustedLoopbackUpgrade(req)
+    if (!authorized) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 9\r\n\r\nforbidden')
       socket.destroy()
       return
