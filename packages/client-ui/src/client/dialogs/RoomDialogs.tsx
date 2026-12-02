@@ -10,9 +10,31 @@ import type {
   LocalWorkspaceSummary,
   RoomId,
 } from 'openpals-protocol'
-import type { OpenPalsLocaleKey } from '../i18n.js'
+import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
+
+export function DialogErrorBox(props: { readonly message: string | null }) {
+  if (!props.message) return null
+  return (
+    <div
+      role="alert"
+      data-testid="dialog-error"
+      style={{
+        padding: '8px 12px',
+        borderRadius: 'var(--dsw-radius-md, 10px)',
+        border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-state-error-primary)',
+        background: 'var(--mp-error-surface)',
+        color: 'var(--dsw-alias-state-error-primary)',
+        fontSize: '12px',
+        lineHeight: 1.5,
+        wordBreak: 'break-word',
+      }}
+    >
+      {props.message}
+    </div>
+  )
+}
 
 export function ModalHeaderRow(props: {
   readonly title: string
@@ -144,18 +166,22 @@ function HostRoomDialog(props: {
   const [mode, setMode] = useState<InviteMode>(props.initialMode ?? 'direct')
   const [relayUrl, setRelayUrl] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const canSubmit = name.trim().length > 0 && (mode !== 'relay' || relayUrl.trim().length > 0) && !busy
 
   const handleConfirm = async () => {
     if (!canSubmit) return
     setBusy(true)
+    setError(null)
     try {
       await props.onSubmit({
         name: name.trim(),
         mode,
         ...(mode === 'relay' ? { relayUrl: relayUrl.trim() } : {}),
       })
+    } catch (err) {
+      setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
       setBusy(false)
     }
@@ -199,7 +225,10 @@ function HostRoomDialog(props: {
             size="sm"
             label={props.t('networkModeLabel')}
             value={mode}
-            onChange={v => setMode(v)}
+            onChange={(v) => {
+              setMode(v)
+              setError(null)
+            }}
             items={[
               { value: 'direct', label: props.t('modeDirect'), id: 'tab-mode-direct', panelId: 'panel-mode-direct' },
               { value: 'tunnel', label: props.t('modeTunnel'), id: 'tab-mode-tunnel', panelId: 'panel-mode-tunnel' },
@@ -246,6 +275,8 @@ function HostRoomDialog(props: {
           {props.t('hostDialogDesc')}
         </div>
 
+        <DialogErrorBox message={error} />
+
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '6px' }}>
           <Button variant="ghost" onClick={props.onClose}>
             {props.t('cancelBtn')}
@@ -272,17 +303,21 @@ function JoinRoomDialog(props: {
   const [inviteUri, setInviteUri] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const canSubmit = inviteUri.trim().startsWith('dshm://') && !busy
 
   const handleConfirm = async () => {
     if (!canSubmit) return
     setBusy(true)
+    setError(null)
     try {
       await props.onSubmit({
         inviteUri: inviteUri.trim(),
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
       })
+    } catch (err) {
+      setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
       setBusy(false)
     }
@@ -342,6 +377,8 @@ function JoinRoomDialog(props: {
           {props.t('joinDialogDesc')}
         </div>
 
+        <DialogErrorBox message={error} />
+
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '6px' }}>
           <Button variant="ghost" onClick={props.onClose}>
             {props.t('cancelBtn')}
@@ -374,6 +411,7 @@ function InviteDialog(props: {
   const [invite, setInvite] = useState(props.initialInvite ?? '')
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (props.initialInvite) {
@@ -383,10 +421,13 @@ function InviteDialog(props: {
 
   const handleMint = async () => {
     setBusy(true)
+    setError(null)
     try {
       const next = await props.onCreateInvite(props.roomId)
       setInvite(next)
       setCopied(false)
+    } catch (err) {
+      setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
       setBusy(false)
     }
@@ -400,10 +441,13 @@ function InviteDialog(props: {
 
   const handleRevoke = async () => {
     setBusy(true)
+    setError(null)
     try {
       await props.onRevokeInvites(props.roomId, true)
       setInvite('')
       setCopied(false)
+    } catch (err) {
+      setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
       setBusy(false)
     }
@@ -568,6 +612,8 @@ function InviteDialog(props: {
         )}
 
         <div className="mp-hairline-b" style={{ width: '100%' }} />
+
+        <DialogErrorBox message={error} />
 
         {/* Mint New Invite + Revoke & Rotate PSK */}
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

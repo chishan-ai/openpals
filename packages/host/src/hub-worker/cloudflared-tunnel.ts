@@ -20,6 +20,8 @@ export interface CloudflaredQuickTunnelOptions {
   /** Auto-download official `cloudflared` binary into `<dataDir>/bin` when missing (default: true). */
   readonly autoDownload?: boolean
   readonly startupTimeoutMs?: number
+  /** Base delay in ms between transient retry attempts (default: 2000). */
+  readonly retryDelayMs?: number
   readonly logger?: {
     info?(msg: string): void
     warn?(msg: string): void
@@ -28,6 +30,50 @@ export interface CloudflaredQuickTunnelOptions {
 
 const TRYCLOUDFLARE_URL_RE = /https:\/\/([a-z0-9-]+\.trycloudflare\.com)\b/i
 const REGISTERED_CONN_RE = /Registered tunnel connection\b/i
+const CLOUDFLARED_BOILERPLATE_RE =
+  /Thank you for trying Cloudflare Tunnel|account-less Tunnels have no uptime guarantee|cloudflare\.com\/website-terms|developers\.cloudflare\.com\/cloudflare-one\/connections\/connect-apps|Requesting new quick Tunnel on trycloudflare\.com/i
+const CLOUDFLARED_ERROR_LINE_RE =
+  /\b(ERR|FTL)\b|failed|error|timeout|timed out|refused|denied|429|invalid UUID|no such host|\bEOF\b|reset by peer/i
+const QUICK_TUNNEL_ALLOC_FAIL_RE =
+  /invalid UUID length|failed to parse quick Tunnel ID|failed to request quick Tunnel|429 Too Many Requests/i
+const RETRYABLE_TUNNEL_ERROR_RE =
+  /exited prematurely|exited unexpectedly|invalid UUID length|failed to parse quick Tunnel ID|rejected or failed to allocate a tunnel|Timed out/i
+
+/** Extract concise, meaningful error lines from raw cloudflared logs (stripping legal disclaimers). */
+export function extractCloudflaredErrorDetail(logs: string, maxLen = 240): string {
+  const lines = logs
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .filter(line => CLOUDFLARED_ERROR_LINE_RE.test(line) || !CLOUDFLARED_BOILERPLATE_RE.test(line))
+
+  if (lines.length === 0) return ''
+
+  const errorLines = lines.filter(line => CLOUDFLARED_ERROR_LINE_RE.test(line))
+  const picked = (errorLines.length > 0 ? errorLines : lines).slice(-2)
+  const joined = picked.join('; ')
+  if (joined.length <= maxLen) return joined
+  return `${joined.slice(0, maxLen - 1)}…`
+}
+
+/** Build a clean, actionable error message for cloudflared startup failures. */
+export function formatCloudflaredFailure(opts: {
+  readonly reason: 'exit' | 'timeout'
+  readonly code?: number | null
+  readonly signal?: NodeJS.Signals | null
+  readonly timeoutMs?: number
+  readonly logs: string
+}): string {
+  const detail = extractCloudflaredErrorDetail(opts.logs)
+  if (opts.reason === 'timeout') {
+    const secs = Math.max(1, Math.round((opts.timeoutMs ?? 30_000) / 1000))
+    return `Timed out establishing Cloudflare tunnel after ${secs}s${detail ? ` (${detail})` : ''}. Check your network/proxy connection or switch to LAN Direct / Cloud Relay mode.`
+  }
+  if (QUICK_TUNNEL_ALLOC_FAIL_RE.test(opts.logs)) {
+    return `Cloudflare Quick Tunnel service (trycloudflare.com) rejected or failed to allocate a tunnel${detail ? ` (${detail})` : ''}. This is usually caused by temporary rate limiting or network/proxy restrictions; retry later or switch to LAN Direct / Cloud Relay mode.`
+  }
+  return `cloudflared exited unexpectedly (code=${String(opts.code ?? null)}, signal=${String(opts.signal ?? null)})${detail ? `: ${detail}` : ''}`
+}
 
 function executableCandidates(dataDir: string, explicitBin?: string): string[] {
   const isWin = process.platform === 'win32'
@@ -159,6 +205,7 @@ export class CloudflaredQuickTunnelManager implements TunnelProvider {
 
   private async acquireWithRetry(localOriginUrl: string): Promise<TunnelEndpoint> {
     const binPath = await this.ensureBinary()
+    const baseDelayMs = this.opts.retryDelayMs ?? 2_000
     let lastErr: unknown
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
@@ -167,8 +214,9 @@ export class CloudflaredQuickTunnelManager implements TunnelProvider {
         lastErr = err
         const msg = err instanceof Error ? err.message : String(err)
         // Only retry transient Cloudflare quick-tunnel API / edge connection glitches
-        if (attempt < 3 && /exited prematurely|invalid UUID length|Timed out/i.test(msg)) {
-          await new Promise(r => setTimeout(r, attempt * 2_000))
+        if (attempt < 3 && RETRYABLE_TUNNEL_ERROR_RE.test(msg)) {
+          this.opts.logger?.warn?.(`openpals: cloudflared attempt ${attempt}/3 failed (${msg}); retrying...`)
+          await new Promise(r => setTimeout(r, attempt * baseDelayMs))
           continue
         }
         throw err
@@ -342,10 +390,13 @@ export class CloudflaredQuickTunnelManager implements TunnelProvider {
       }
 
       const startupTimer = setTimeout(() => {
-        const tail = logs.slice(-600).trim()
         finishReject(
           new Error(
-            `Timed out establishing Cloudflare tunnel after ${timeoutMs}ms${tail ? `: ${tail}` : ''}`,
+            formatCloudflaredFailure({
+              reason: 'timeout',
+              timeoutMs,
+              logs,
+            }),
           ),
         )
       }, timeoutMs)
@@ -383,10 +434,14 @@ export class CloudflaredQuickTunnelManager implements TunnelProvider {
 
       proc.once('exit', (code, sig) => {
         if (!settled) {
-          const tail = logs.slice(-600).trim()
           finishReject(
             new Error(
-              `cloudflared exited prematurely (code=${String(code)}, signal=${String(sig)})${tail ? `: ${tail}` : ''}`,
+              formatCloudflaredFailure({
+                reason: 'exit',
+                code,
+                signal: sig,
+                logs,
+              }),
             ),
           )
           return

@@ -7,11 +7,14 @@ import { DEFAULT_GENERAL_CHANNEL_ID, parseInviteUri } from 'openpals-protocol'
 import {
   CloudflaredQuickTunnelManager,
   RoomManager,
+  extractCloudflaredErrorDetail,
+  formatCloudflaredFailure,
   mountRoomSlashCommand,
   resolveDownloadAsset,
   type TunnelEndpoint,
   type TunnelProvider,
 } from 'openpals-host'
+import { en, formatUiError, zh } from '../packages/client-ui/src/client/i18n.js'
 import { WebSocket, WebSocketServer } from 'ws'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildChildLaunchSpec, parseBundleCliArgs } from '../packages/bundle/src/cli-helpers.js'
@@ -318,5 +321,68 @@ setInterval(() => {}, 1000)
     expect(slashRes.kind).toBe('success')
     expect(slashRes.text).toContain('mode=tunnel')
     expect(slashRes.text).toContain('m=tunnel')
+  })
+
+  it('strips cloudflared boilerplate disclaimers, retries invalid UUID failures, and formats actionable errors', async () => {
+    const rawDisclaimerLogs = [
+      '2026-12-02T11:31:43Z INF Thank you for trying Cloudflare Tunnel. Doing so, without a Cloudflare account, is a quick way to experiment and try it out. However, be aware that these account-less Tunnels have no uptime guarantee, are subject to the Cloudflare Online Services Terms of Use (https://www.cloudflare.com/website-terms/), and Cloudflare reserves the right to investigate your use of Tunnels for violations of such terms. If you intend to use Tunnels in production you should use a pre-created named tunnel by following: https://developers.cloudflare.com/cloudflare-one/connections/connect-apps',
+      '2026-12-02T11:31:43Z INF Requesting new quick Tunnel on trycloudflare.com...',
+      'failed to parse quick Tunnel ID: invalid UUID length: 0',
+    ].join('\n')
+
+    expect(extractCloudflaredErrorDetail(rawDisclaimerLogs)).toBe(
+      'failed to parse quick Tunnel ID: invalid UUID length: 0',
+    )
+
+    const formatted = formatCloudflaredFailure({
+      reason: 'exit',
+      code: 1,
+      signal: null,
+      logs: rawDisclaimerLogs,
+    })
+    expect(formatted).toContain('trycloudflare.com')
+    expect(formatted).toContain('invalid UUID length: 0')
+    expect(formatted).not.toContain('no uptime guarantee')
+    expect(formatted).not.toContain('website-terms')
+
+    // Localized UI error mapping (zh & en)
+    expect(formatUiError(formatted, k => zh[k])).toBe(zh.errTunnelAllocFailed)
+    expect(formatUiError(formatted, k => en[k])).toBe(en.errTunnelAllocFailed)
+    const timeoutMsg = formatCloudflaredFailure({ reason: 'timeout', timeoutMs: 30_000, logs: '' })
+    expect(formatUiError(timeoutMsg, k => zh[k])).toBe(zh.errTunnelTimeout)
+    expect(formatUiError('Some custom error', k => zh[k])).toBe('Some custom error')
+
+    // End-to-end CloudflaredQuickTunnelManager retry + clean error surfacing
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-mp-cf-fail-'))
+    tempDirs.push(dir)
+    const fakeBin = join(dir, 'fake-cloudflared-fail.mjs')
+    const countFile = join(dir, 'attempts.txt')
+    writeFileSync(
+      fakeBin,
+      `#!/usr/bin/env node
+import { appendFileSync } from 'node:fs'
+if (process.argv.includes('--version')) {
+  console.log('cloudflared version 2026.1.0-mock')
+  process.exit(0)
+}
+appendFileSync(${JSON.stringify(countFile)}, '1\\n')
+process.stderr.write(${JSON.stringify(rawDisclaimerLogs + '\n')})
+process.exit(1)
+`,
+    )
+    chmodSync(fakeBin, 0o755)
+
+    const mgr = new CloudflaredQuickTunnelManager({
+      dataDir: join(dir, 'data'),
+      cloudflaredBin: fakeBin,
+      autoDownload: false,
+      startupTimeoutMs: 5_000,
+      retryDelayMs: 10,
+    })
+    providers.push(mgr)
+
+    await expect(mgr.acquire('http://127.0.0.1:54321')).rejects.toThrow(/trycloudflare\.com.*invalid UUID length: 0/i)
+    const attempts = readFileSync(countFile, 'utf8').trim().split('\n')
+    expect(attempts.length).toBe(3)
   })
 })

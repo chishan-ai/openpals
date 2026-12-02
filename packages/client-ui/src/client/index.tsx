@@ -17,12 +17,12 @@ import { RoomSidebar } from './components/RoomSidebar.js'
 import { TaskBoard } from './components/TaskBoard.js'
 import { ThreadPane } from './components/ThreadPane.js'
 import { RoomDialogs } from './dialogs/RoomDialogs.js'
-import { en, zh, type OpenPalsLocaleKey } from './i18n.js'
+import { en, formatUiError, zh, type OpenPalsLocaleKey } from './i18n.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
 import { suggestAgentHandle } from './dialogs/BindAgentDialog.js'
 import { installOpenPalsStyles } from './styles.js'
 
-export { ClientRoomModel, suggestAgentHandle, type ClientRoomUiSnapshot, type OpenPalsLocaleKey }
+export { ClientRoomModel, formatUiError, suggestAgentHandle, type ClientRoomUiSnapshot, type OpenPalsLocaleKey }
 
 interface UiWorkspaceBridge {
   openSession(sessionId: string): void
@@ -110,23 +110,32 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
 
   return (
     <div data-testid="openpals-workspace-page" className="mp-root">
-      {state.lastError && (
+      {state.lastError && !state.dialog && (
         <div
           data-testid="openpals-error-banner"
           className="mp-hairline-b"
           style={{
-            padding: '6px 16px',
+            padding: '8px 16px',
             background: 'var(--mp-error-surface)',
             color: 'var(--dsw-alias-state-error-primary)',
             fontSize: '12px',
+            lineHeight: 1.5,
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: '12px',
             flexShrink: 0,
           }}
         >
-          <span>{state.lastError}</span>
-          <Button size="sm" variant="ghost" onClick={() => model.clearError()}>
+          <span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>
+            {formatUiError(state.lastError, t)}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            style={{ flexShrink: 0, whiteSpace: 'nowrap' }}
+            onClick={() => model.clearError()}
+          >
             {t('dismissErrorBtn')}
           </Button>
         </div>
@@ -386,7 +395,10 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
             .map(a => a.handle),
         )}
         boundWorkspacePaths={state.bindings.map(b => b.workspacePath)}
-        onClose={() => model.closeDialog()}
+        onClose={() => {
+          model.clearError()
+          model.closeDialog()
+        }}
         onHostRoom={input => model.hostRoom(input)}
         onJoinRoom={input => model.joinRoom(input)}
         onCreateInvite={roomId => model.createInvite(roomId)}

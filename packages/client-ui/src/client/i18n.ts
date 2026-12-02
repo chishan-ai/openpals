@@ -169,6 +169,8 @@ export const zh = {
 
   inspectorTasksPlaceholder: '任务看板加载中',
   dismissErrorBtn: '关闭提示',
+  errTunnelAllocFailed: '免费跨网隧道申请失败（trycloudflare.com 暂时不可用、被限流或受网络/代理限制）。请稍后重试、检查代理设置，或改用「局域网直连」/「云端中继」模式。',
+  errTunnelTimeout: '建立免费跨网隧道超时。请检查网络或代理设置后重试，或改用「局域网直连」/「云端中继」模式。',
 
   // TaskBoard
   newTaskBtn: '+ 新建任务',
@@ -414,6 +416,8 @@ export const en: Record<keyof typeof zh, string> = {
 
   inspectorTasksPlaceholder: 'Loading task board',
   dismissErrorBtn: 'Dismiss',
+  errTunnelAllocFailed: 'Failed to allocate a free Cloudflare Quick Tunnel (trycloudflare.com may be rate-limited or restricted by your network/proxy). Retry later, check proxy settings, or switch to LAN Direct / Cloud Relay.',
+  errTunnelTimeout: 'Timed out establishing the free Cloudflare Quick Tunnel. Check your network/proxy settings and retry, or switch to LAN Direct / Cloud Relay.',
 
   // TaskBoard
   newTaskBtn: '+ New task',
@@ -489,3 +493,14 @@ export const en: Record<keyof typeof zh, string> = {
 }
 
 export type OpenPalsLocaleKey = keyof typeof zh
+
+const TUNNEL_ALLOC_ERR_RE =
+  /invalid UUID length|failed to parse quick Tunnel ID|trycloudflare\.com.*rejected or failed|failed to request quick Tunnel/i
+const TUNNEL_TIMEOUT_ERR_RE = /Timed out establishing Cloudflare tunnel/i
+
+/** Map well-known technical backend errors into localized, user-actionable messages. */
+export function formatUiError(raw: string, t: (k: OpenPalsLocaleKey) => string): string {
+  if (TUNNEL_ALLOC_ERR_RE.test(raw)) return t('errTunnelAllocFailed')
+  if (TUNNEL_TIMEOUT_ERR_RE.test(raw)) return t('errTunnelTimeout')
+  return raw
+}

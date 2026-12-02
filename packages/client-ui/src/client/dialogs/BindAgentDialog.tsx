@@ -6,9 +6,9 @@ import {
   type LocalWorkspaceSummary,
   type RoomId,
 } from 'openpals-protocol'
-import type { OpenPalsLocaleKey } from '../i18n.js'
+import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
 import { suggestAgentHandle } from '../model.js'
-import { ModalHeaderRow } from './RoomDialogs.js'
+import { DialogErrorBox, ModalHeaderRow } from './RoomDialogs.js'
 
 export { suggestAgentHandle }
 
@@ -59,6 +59,7 @@ export function BindAgentDialog(props: {
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const [roleSummary, setRoleSummary] = useState('')
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!workspaceEdited && workspacePath === '' && workspaces.length > 0) {
@@ -103,6 +104,7 @@ export function BindAgentDialog(props: {
   const handleConfirm = async () => {
     if (!canSubmit) return
     setBusy(true)
+    setError(null)
     try {
       await props.onBind({
         roomId: props.roomId,
@@ -111,6 +113,8 @@ export function BindAgentDialog(props: {
         roleSummary: roleSummary.trim(),
         workspacePath: workspacePath.trim(),
       })
+    } catch (err) {
+      setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
       setBusy(false)
     }
@@ -438,6 +442,8 @@ export function BindAgentDialog(props: {
           </svg>
           <span>{props.t('bindSafetyNote')}</span>
         </div>
+
+        <DialogErrorBox message={error} />
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', paddingTop: '4px' }}>
           <Button variant="ghost" onClick={props.onClose}>
