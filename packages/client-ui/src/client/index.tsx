@@ -199,7 +199,6 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                 if (tid) model.selectThread(tid)
               }}
               onOpenInvite={() => model.openDialog({ kind: 'invite', roomId: activeSummary.roomId })}
-              onOpenPairing={() => model.openDialog({ kind: 'pairing', roomId: activeSummary.roomId })}
               onLeaveOrStop={() => void model.leaveOrStopRoom(activeSummary.roomId)}
               onResumeHosting={() => void model.resumeHostingRoom(activeSummary)}
               onOpenInspector={tab => model.openInspectorTab(tab)}
@@ -218,6 +217,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
               actors={activeRoom.actors}
               activities={activeRoom.agentActivities}
               online={online}
+              connecting={activeSummary.connection === 'connecting'}
               onSendMessage={(bodyMd, blocks) => model.sendMessage({ channelId, bodyMd, blocks })}
               onOpenThread={tid => model.selectThread(tid)}
               onStartReplyThread={handleStartReplyThread}
@@ -391,7 +391,6 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
         onJoinRoom={input => model.joinRoom(input)}
         onCreateInvite={roomId => model.createInvite(roomId)}
         onRevokeInvites={(roomId, rotatePsk) => model.revokeInvites(roomId, rotatePsk)}
-        onDecidePairing={(roomId, nodeId, approve) => model.decidePairing(roomId, nodeId, approve)}
         onBindAgent={input => model.bindAgent(input)}
         onPickDirectory={uiWorkspace?.pickDirectory ? () => uiWorkspace.pickDirectory!() : undefined}
         t={t}

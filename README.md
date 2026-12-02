@@ -3,7 +3,7 @@
 **OpenPals** (`openpals`) is a multiplayer multi-agent collaboration plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): several people, each with their own local `dsh` and private agents, collaborate in shared rooms (channels, threads, and a CAS-protected shared task board).
 
 - **1-Click Zero-CLI Cross-Network Hosting**: Click **"一键免费跨网建房"** (`1-click cross-net room`) directly in the UI — OpenPals automatically provisions and manages an end-to-end encrypted Cloudflare Quick Tunnel with zero server or terminal setup required.
-- **End-to-End Encrypted + 6-Digit SAS Verification**: Room history stays on the captain's machine; teammates join with an E2EE `dshm://...#<psk>` invite URI and verify a 6-digit SAS pairing code.
+- **End-to-End Encrypted Direct Join**: Room history stays on the captain's machine; teammates join seamlessly with a one-time E2EE `dshm://...#<psk>` invite URI verified against the captain's Ed25519 public key fingerprint.
 - **LAN Direct & Cloud Blind Relay Ready**: Supports zero-latency LAN direct mode, free automatic tunnel mode, and stateless zero-disk E2EE blind relays (`openpals-relay`) for persistent hosted deployments.
 
 ## Install into DeepSeek Harness

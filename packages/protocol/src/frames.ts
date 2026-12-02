@@ -65,23 +65,16 @@ export type AuthRequestFrame = z.infer<typeof AuthRequestFrameSchema>
 export const AuthErrorCodeSchema = z.enum([
   'NODE_REVOKED',
   'INVALID_TICKET',
-  'PAIRING_TIMEOUT',
-  'PAIRING_QUEUE_FULL',
-  'PAIRING_DENIED',
 ])
 export type AuthErrorCode = z.infer<typeof AuthErrorCodeSchema>
 
-/** `RoomHub.authenticate` / `decidePairing` decision contract shared with `hub-worker` IPC (L2 §2.3–§2.4). */
+/** `RoomHub.authenticate` decision contract shared with `hub-worker` IPC (L2 §2.3–§2.4). */
 export const AuthDecisionSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('accepted'),
     role: NodeRoleSchema,
     actor: ActorViewSchema,
     relayDoorToken: z.string().min(1).max(128),
-  }),
-  z.object({
-    kind: z.literal('pairing'),
-    expiresInSec: z.number().int().positive(),
   }),
   z.object({
     kind: z.literal('rejected'),
@@ -92,10 +85,6 @@ export const AuthDecisionSchema = z.discriminatedUnion('kind', [
 export type AuthDecision = z.infer<typeof AuthDecisionSchema>
 
 export const AuthResponseFrameSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('auth.pairing'),
-    expiresInSec: z.number().int().positive(),
-  }),
   z.object({
     kind: z.literal('auth.accepted'),
     roomId: RoomIdSchema,
@@ -484,13 +473,6 @@ export const BrowserUpstreamFrameSchema = z.discriminatedUnion('kind', [
     reqId: z.string().min(1).max(80),
     roomId: RoomIdSchema,
     rotatePsk: z.boolean().optional(),
-  }),
-  z.object({
-    kind: z.literal('registry.pairing_decide'),
-    reqId: z.string().min(1).max(80),
-    roomId: RoomIdSchema,
-    nodeId: NodeIdSchema,
-    approve: z.boolean(),
   }),
   z.object({
     kind: z.literal('registry.node_kick'),

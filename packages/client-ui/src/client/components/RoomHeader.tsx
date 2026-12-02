@@ -18,21 +18,23 @@ import type {
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
 import type { InspectorTab } from '../model.js'
-import { connectionToDotState, formatHHMM, formatSasDisplay } from '../styles.js'
+import { connectionToDotState, formatHHMM } from '../styles.js'
 
-function connectionLabelKey(conn: LocalRoomSummary['connection']): OpenPalsLocaleKey {
+function connectionLabelKey(
+  conn: LocalRoomSummary['connection'],
+  role: LocalRoomSummary['role'],
+): OpenPalsLocaleKey {
   switch (conn) {
     case 'hosting':
       return 'statusHosting'
     case 'connected':
       return 'statusConnected'
-    case 'waiting_pairing':
-      return 'statusWaitingPairing'
+    case 'connecting':
+      return 'statusConnecting'
     case 'host_offline':
       return 'statusHostOffline'
-    case 'connecting':
     case 'idle':
-      return 'statusIdle'
+      return role === 'captain' ? 'statusIdle' : 'statusDisconnected'
   }
 }
 
@@ -50,7 +52,6 @@ export function RoomHeader(props: {
   readonly onClearSearch: () => void
   readonly onJumpToMessage: (channelId: ChannelId, threadId?: ThreadId) => void
   readonly onOpenInvite: () => void
-  readonly onOpenPairing: () => void
   readonly onLeaveOrStop: () => void
   readonly onResumeHosting?: () => void
   readonly onOpenInspector: (tab: 'tasks' | 'members') => void
@@ -62,14 +63,10 @@ export function RoomHeader(props: {
   const searchWrapRef = useRef<HTMLDivElement | null>(null)
   useDismissOnOutsidePointer(searchWrapRef, searchOpen, setSearchOpen)
 
-  const hasCaptainPairings = summary.role === 'captain' && summary.pendingPairings.length > 0
-  const isMemberWaitingPairing = summary.role === 'member' && summary.connection === 'waiting_pairing'
-  const firstApplicant = summary.pendingPairings[0]
-
   const online = summary.connection === 'hosting' || summary.connection === 'connected'
   const statusPillText = online
-    ? `${t(connectionLabelKey(summary.connection))} · seq ${props.lastAppliedSeq}`
-    : t(connectionLabelKey(summary.connection))
+    ? `${t(connectionLabelKey(summary.connection, summary.role))} · seq ${props.lastAppliedSeq}`
+    : t(connectionLabelKey(summary.connection, summary.role))
 
   const actorMap = new Map(props.actors.map(a => [a.actorId, a]))
   const channelMap = new Map(props.channels.map(c => [c.channelId, c]))
@@ -78,6 +75,7 @@ export function RoomHeader(props: {
     <header style={{ display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
       <div
         data-testid="room-header"
+        data-connection={summary.connection}
         className="mp-hairline-b"
         style={{
           height: '52px',
@@ -89,7 +87,7 @@ export function RoomHeader(props: {
           background: 'var(--dsw-alias-bg-base)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, overflow: 'hidden' }}>
           <span
             className="mp-mono"
             data-testid="header-channel-name"
@@ -99,6 +97,7 @@ export function RoomHeader(props: {
               lineHeight: '22px',
               color: 'var(--dsw-alias-label-primary)',
               whiteSpace: 'nowrap',
+              flexShrink: 0,
             }}
           >
             # {props.channelName}
@@ -116,11 +115,12 @@ export function RoomHeader(props: {
               color: 'var(--dsw-alias-label-secondary)',
               fontSize: '12px',
               lineHeight: '18px',
-              whiteSpace: 'nowrap',
+              minWidth: 0,
+              overflow: 'hidden',
             }}
           >
             <StateDot state={connectionToDotState(summary.connection)} size={6} />
-            <span>{statusPillText}</span>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{statusPillText}</span>
           </span>
         </div>
 
@@ -267,91 +267,6 @@ export function RoomHeader(props: {
           )}
         </div>
       </div>
-
-      {/* Prominent SAS Pairing Banner (Captain or Member) */}
-      {(hasCaptainPairings || isMemberWaitingPairing) && (
-        <div
-          data-testid="pairing-banner"
-          style={{
-            padding: '8px 18px',
-            background: 'var(--dsw-alias-state-warn-tertiary)',
-            borderBottom: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-state-warn-primary)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-          }}
-        >
-          <StateDot state="warning" size={8} />
-          {hasCaptainPairings ? (
-            <>
-              <span
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  lineHeight: '18px',
-                  color: 'var(--dsw-alias-state-warn-label)',
-                }}
-              >
-                {firstApplicant
-                  ? `@${firstApplicant.displayName} ${t('pairingBannerCaptain')}`
-                  : t('pairingBannerCaptainFallback')}
-                {summary.pendingPairings.length > 1 ? ` (+${summary.pendingPairings.length - 1})` : ''}
-              </span>
-              {firstApplicant && (
-                <span
-                  className="mp-mono"
-                  style={{
-                    padding: '2px 8px',
-                    borderRadius: 'var(--dsw-radius-xs, 4px)',
-                    border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-state-warn-primary)',
-                    background: 'var(--dsw-alias-bg-layer-1)',
-                    color: 'var(--dsw-alias-label-primary)',
-                    fontSize: '12px',
-                    fontWeight: 500,
-                    lineHeight: '16px',
-                  }}
-                >
-                  {formatSasDisplay(firstApplicant.sas, false)}
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  lineHeight: '18px',
-                  color: 'var(--dsw-alias-state-warn-label)',
-                }}
-              >
-                {t('pairingBannerMember')}
-              </span>
-              <span
-                data-testid="member-sas-code"
-                data-sas={summary.localSas ?? ''}
-                className="mp-mono"
-                style={{
-                  padding: '2px 8px',
-                  borderRadius: 'var(--dsw-radius-xs, 4px)',
-                  border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-state-warn-primary)',
-                  background: 'var(--dsw-alias-bg-layer-1)',
-                  color: 'var(--dsw-alias-label-primary)',
-                  fontSize: '12px',
-                  fontWeight: 500,
-                  lineHeight: '16px',
-                }}
-              >
-                {formatSasDisplay(summary.localSas, false)}
-              </span>
-            </>
-          )}
-          <div style={{ flex: 1 }} />
-          <Button size="sm" variant="primary" data-testid="review-pairing-btn" onClick={props.onOpenPairing}>
-            {t('reviewPairingBtn')}
-          </Button>
-        </div>
-      )}
     </header>
   )
 }

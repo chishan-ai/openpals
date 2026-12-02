@@ -57,7 +57,6 @@ import {
   mapNodeRow,
   type ActorRow,
   type NodeRow,
-  type PendingPairingEntry,
 } from './auth.js'
 import { HubRateLimiter, type RateLimitConfig } from './rate-limit.js'
 import {
@@ -492,16 +491,8 @@ export class RoomHub {
     return this.auth.getOpenTicketsSummary()
   }
 
-  listPendingPairings(): PendingPairingEntry[] {
-    return this.auth.listPendingPairings()
-  }
-
   authenticate(req: VerifiedAuthRequest): AuthDecision {
     return this.auth.authenticate(req)
-  }
-
-  decidePairing(nodeId: NodeId, approve: boolean): AuthDecision {
-    return this.auth.decidePairing(nodeId, approve)
   }
 
   kickNode(nodeId: NodeId): { ok: boolean; newRelayDoorToken: string } {

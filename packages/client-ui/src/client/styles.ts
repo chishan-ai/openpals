@@ -490,8 +490,6 @@ export function connectionToDotState(conn: RoomConnectionState): StateDotState {
       return 'done'
     case 'connecting':
       return 'ongoing'
-    case 'waiting_pairing':
-      return 'warning'
     case 'host_offline':
       return 'error'
     case 'idle':
@@ -535,23 +533,6 @@ export function actorAvatarLabel(handle: string, kind: ActorKind): string {
   }
   const prefix = clean.split('-')[0] ?? clean
   return [...prefix].slice(0, 2).join('').toUpperCase()
-}
-
-export function formatSasDisplay(sas?: string, wide = false): string {
-  if (!sas || !/^\d{6}$/.test(sas)) return '--- - ---'
-  const left = sas.slice(0, 3)
-  const right = sas.slice(3, 6)
-  if (wide) {
-    return `${left.split('').join(' ')}  -  ${right.split('').join(' ')}`
-  }
-  return `${left} - ${right}`
-}
-
-export function formatCountdownMMSS(expiresAt: number, nowMs: number): string {
-  const sec = Math.max(0, Math.ceil((expiresAt - nowMs) / 1000))
-  const mm = String(Math.floor(sec / 60)).padStart(2, '0')
-  const ss = String(sec % 60).padStart(2, '0')
-  return `${mm}:${ss}`
 }
 
 export function formatHHMM(tsMs: number): string {

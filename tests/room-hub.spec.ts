@@ -21,7 +21,6 @@ import {
 import { generateNodeIdentity } from 'openpals-protocol/node'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  PAIRING_TTL_MS,
   RoomHub,
   projectTaskForModel,
   type HubCommittedBatch,
@@ -98,24 +97,22 @@ describe('M2 RoomHub Domain Engine & Authoritative SQLite Store (T1)', () => {
     const joinMember: HubFixture['joinMember'] = (displayName, customTicketId) => {
       const ticketId = customTicketId ?? hub.createTicket().ticketId
       const memberIdentity = generateNodeIdentity(displayName)
-      const auth1 = hub.authenticate({
+      const auth = hub.authenticate({
         mode: 'join',
         nodeId: memberIdentity.nodeId,
         publicKeyB64: memberIdentity.publicKeyB64,
         displayName,
         ticketId,
       })
-      expect(auth1.kind).toBe('pairing')
-      const auth2 = hub.decidePairing(memberIdentity.nodeId, true)
-      if (auth2.kind !== 'accepted') {
-        throw new Error(`Expected pairing accepted, got ${JSON.stringify(auth2)}`)
+      if (auth.kind !== 'accepted') {
+        throw new Error(`Expected join accepted, got ${JSON.stringify(auth)}`)
       }
       hub.setNodeOnline(memberIdentity.nodeId, true)
       return {
         nodeId: memberIdentity.nodeId,
         publicKeyB64: memberIdentity.publicKeyB64,
-        actor: auth2.actor,
-        relayDoorToken: auth2.relayDoorToken,
+        actor: auth.actor,
+        relayDoorToken: auth.relayDoorToken,
       }
     }
 
@@ -755,7 +752,7 @@ describe('M2 RoomHub Domain Engine & Authoritative SQLite Store (T1)', () => {
     }
   })
 
-  it('handles pairing queue cap (5), 180s timeout, ticket exhaustion/revocation, node kicking, and ephemerals', () => {
+  it('handles ticket exhaustion/revocation, node kicking, and ephemerals', () => {
     const fx = createFixture()
     try {
       // 1. Ticket `maxUses: 1` exhaustion & `revokeOpenTickets`
@@ -788,49 +785,7 @@ describe('M2 RoomHub Domain Engine & Authoritative SQLite Store (T1)', () => {
         }),
       ).toMatchObject({ kind: 'rejected', code: 'INVALID_TICKET' })
 
-      // 2. Pairing queue cap (max 5 concurrent) & 180s TTL expiry & denial
-      const batchTicket = fx.hub.createTicket({ maxUses: 20 })
-      const candidates = Array.from({ length: 6 }, (_, i) => generateNodeIdentity(`Peer-${i + 1}`))
-
-      for (let i = 0; i < 5; i++) {
-        const c = candidates[i]!
-        const res = fx.hub.authenticate({
-          mode: 'join',
-          nodeId: c.nodeId,
-          publicKeyB64: c.publicKeyB64,
-          displayName: `Peer-${i + 1}`,
-          ticketId: batchTicket.ticketId,
-        })
-        expect(res).toEqual({ kind: 'pairing', expiresInSec: 180 })
-      }
-
-      // 6th concurrent joiner is rejected with PAIRING_QUEUE_FULL
-      const c6 = candidates[5]!
-      expect(
-        fx.hub.authenticate({
-          mode: 'join',
-          nodeId: c6.nodeId,
-          publicKeyB64: c6.publicKeyB64,
-          displayName: 'Peer-6',
-          ticketId: batchTicket.ticketId,
-        }),
-      ).toMatchObject({ kind: 'rejected', code: 'PAIRING_QUEUE_FULL' })
-
-      // Explicit denial frees a slot and returns PAIRING_DENIED
-      expect(fx.hub.decidePairing(candidates[0]!.nodeId, false)).toMatchObject({
-        kind: 'rejected',
-        code: 'PAIRING_DENIED',
-      })
-
-      // Advancing clock past 180s expires remaining pending requests -> PAIRING_TIMEOUT
-      fx.advanceTime(PAIRING_TTL_MS + 1)
-      expect(fx.hub.decidePairing(candidates[1]!.nodeId, true)).toMatchObject({
-        kind: 'rejected',
-        code: 'PAIRING_TIMEOUT',
-      })
-      expect(fx.hub.listPendingPairings()).toHaveLength(0)
-
-      // 3. Ephemerals, presence, `offlineMentions`, and `kickNode` rotating `relayDoorToken`
+      // 2. Ephemerals, presence, `offlineMentions`, and `kickNode` rotating `relayDoorToken`
       const bobAgent = fx.bindAgent(bob.nodeId, bob.actor.actorId, 'b1-api')
       const batches: HubCommittedBatch[] = []
       fx.hub.onCommitted(b => batches.push(b))

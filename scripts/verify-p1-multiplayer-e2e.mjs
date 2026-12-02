@@ -9,7 +9,7 @@
  *
  * Verifies end-to-end:
  *   1. Alice hosts `Room-Main` (via E2EE blind relay) + `Room-Side` (direct), binds `@a1-fe` & `@a2-qa`.
- *   2. Bob joins `Room-Main` with `dshm://...#<psk>`, both browsers verify matching 6-digit SAS code,
+ *   2. Bob joins `Room-Main` with `dshm://...#<psk>` and connects directly,
  *      Alice approves, Bob binds `@b1-api` & `@b2-db`.
  *   3. Alice creates `task-1` (`writeScopes: ["api/"]`) and mentions `@b1-api` -> Bob's `@b1-api` wakes,
  *      claims `task-1`, attempts out-of-scope write (`outside-scope.txt`) -> Alice's UI shows live
@@ -517,7 +517,7 @@ async function main() {
     )
 
     // =========================================================================
-    // Step 2 (DoD #2): Bob joins `Room-Main` via relay invite -> SAS check -> Approve -> binds `@b1-api` & `@b2-db`
+    // Step 2 (DoD #2): Bob joins `Room-Main` via relay invite directly -> binds `@b1-api` & `@b2-db`
     // =========================================================================
     await bobPage.getByTestId('empty-join-btn').waitFor({ state: 'visible', timeout: 10_000 })
     await dismissNoticeIfPresent(bobPage)
@@ -526,28 +526,9 @@ async function main() {
     await bobPage.getByTestId('join-display-name-input').fill('Bob')
     await bobPage.getByTestId('join-dialog-confirm').click()
 
-    await bobPage.waitForFunction(() => {
-      const txt = (document.querySelector('[data-testid="member-sas-code"]')?.textContent ?? '').replace(/\D+/g, '')
-      return /^\d{6}$/.test(txt)
-    }, undefined, { timeout: 15_000 })
-    const bobSas = ((await bobPage.getByTestId('member-sas-code').textContent()) ?? '').replace(/\D+/g, '')
-
-    await alicePage.getByTestId('review-pairing-btn').waitFor({ state: 'visible', timeout: 15_000 })
-    await alicePage.getByTestId('review-pairing-btn').click()
-    const captainSasEl = alicePage.locator('[data-testid^="captain-sas-"]').first()
-    await captainSasEl.waitFor({ state: 'visible', timeout: 10_000 })
-    const aliceSas = ((await captainSasEl.textContent()) ?? '').replace(/\D+/g, '')
-
-    if (!aliceSas || aliceSas !== bobSas || !/^\d{6}$/.test(aliceSas)) {
-      throw new Error(`SAS mismatch between Captain (${aliceSas}) and Member (${bobSas})`)
-    }
-
-    await alicePage.locator('[data-testid^="approve-pairing-"]').first().click()
-    await alicePage.keyboard.press('Escape')
-
     // Wait for Bob's `Room-Main` to finish baseline sync and enter `connected`
     await bobPage.waitForFunction(
-      () => !document.querySelector('[data-testid="pairing-banner"]') && !document.querySelector('[data-testid="offline-mirror-banner"]'),
+      () => document.querySelector('[data-testid="room-header"]')?.getAttribute('data-connection') === 'connected',
       undefined,
       { timeout: 15_000 },
     )
@@ -714,11 +695,10 @@ async function main() {
     await alicePage2.getByTestId('bound-agent-a1-fe').waitFor({ state: 'visible' })
     await alicePage2.getByTestId('bound-agent-a2-qa').waitFor({ state: 'visible' })
 
-    // Ensure Bob auto-reconnected to `Room-Main` via `relayDoorToken` without re-pairing and can post live messages!
+    // Ensure Bob auto-reconnected to `Room-Main` via `relayDoorToken` and can post live messages!
     await bobPage2.waitForFunction(
       () =>
-        !document.querySelector('[data-testid="offline-mirror-banner"]')
-        && !document.querySelector('[data-testid="pairing-banner"]')
+        document.querySelector('[data-testid="room-header"]')?.getAttribute('data-connection') === 'connected'
         && (document.querySelector('[data-testid="channel-message-list"]')?.textContent ?? '').includes('QA passed for task-1! Ready to ship.'),
       undefined,
       { timeout: 20_000 },
@@ -738,7 +718,6 @@ async function main() {
     console.log('P1_MULTIPLAYER_E2E_RESULT=' + JSON.stringify({
       ok: true,
       relayPort: relay.port,
-      sasVerified: aliceSas,
       roomMainId,
       roomSideId,
       llmCalls: llm.llmCalls,

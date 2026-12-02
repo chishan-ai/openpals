@@ -8,16 +8,10 @@ import type {
   InviteTicketSummary,
   LocalRoomSummary,
   LocalWorkspaceSummary,
-  NodeId,
   RoomId,
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
-import {
-  formatCountdownMMSS,
-  formatSasDisplay,
-  formatShortFingerprint,
-} from '../styles.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
 
 export function ModalHeaderRow(props: {
@@ -76,7 +70,6 @@ export function RoomDialogs(props: {
   readonly onJoinRoom: (input: { inviteUri: string; displayName?: string }) => Promise<unknown>
   readonly onCreateInvite: (roomId: RoomId) => Promise<string>
   readonly onRevokeInvites: (roomId: RoomId, rotatePsk: boolean) => Promise<void>
-  readonly onDecidePairing: (roomId: RoomId, nodeId: NodeId, approve: boolean) => Promise<void>
   readonly onBindAgent: (input: {
     roomId: RoomId
     handle: Handle
@@ -126,31 +119,16 @@ export function RoomDialogs(props: {
     return <JoinRoomDialog onClose={props.onClose} onSubmit={props.onJoinRoom} t={t} />
   }
 
-  const summary = props.rooms.find(r => r.roomId === dialog.roomId)
-
-  if (dialog.kind === 'invite') {
-    return (
-      <InviteDialog
-        roomId={dialog.roomId}
-        initialInvite={dialog.latestInvite}
-        summary={summary}
-        activeRoom={props.activeRoom?.roomId === dialog.roomId ? props.activeRoom : null}
-        inviteStatus={props.inviteStatusByRoom[dialog.roomId]}
-        latestTicket={props.latestTicketByRoom[dialog.roomId]}
-        onClose={props.onClose}
-        onCreateInvite={props.onCreateInvite}
-        onRevokeInvites={props.onRevokeInvites}
-        t={t}
-      />
-    )
-  }
-
   return (
-    <PairingDialog
+    <InviteDialog
       roomId={dialog.roomId}
-      summary={summary}
+      initialInvite={dialog.latestInvite}
+      activeRoom={props.activeRoom?.roomId === dialog.roomId ? props.activeRoom : null}
+      inviteStatus={props.inviteStatusByRoom[dialog.roomId]}
+      latestTicket={props.latestTicketByRoom[dialog.roomId]}
       onClose={props.onClose}
-      onDecidePairing={props.onDecidePairing}
+      onCreateInvite={props.onCreateInvite}
+      onRevokeInvites={props.onRevokeInvites}
       t={t}
     />
   )
@@ -386,7 +364,6 @@ function JoinRoomDialog(props: {
 function InviteDialog(props: {
   readonly roomId: RoomId
   readonly initialInvite?: string
-  readonly summary?: LocalRoomSummary
   readonly activeRoom: ActiveRoomViewState | null
   readonly inviteStatus?: InviteStatusView
   readonly latestTicket?: InviteTicketSummary
@@ -448,7 +425,7 @@ function InviteDialog(props: {
       : props.t('inviteNoOpenTickets')
     : `${props.t('inviteSeatsRemainingPrefix')} 10 / 10 ${props.t('inviteSeatsUnit')}`
 
-  // Joined & pending nodes summary
+  // Joined nodes summary
   const nodeEntries: string[] = []
   if (props.activeRoom) {
     for (const node of props.activeRoom.nodes.filter(n => n.status === 'active')) {
@@ -457,9 +434,6 @@ function InviteDialog(props: {
       const tag = node.role === 'captain' ? props.t('roleCaptain') : props.t('inviteNodeVerifiedTag')
       nodeEntries.push(`${label} (${tag})`)
     }
-  }
-  for (const pending of props.summary?.pendingPairings ?? []) {
-    nodeEntries.push(`@${pending.displayName} (${props.t('inviteNodePendingTag')})`)
   }
 
   return (
@@ -618,185 +592,6 @@ function InviteDialog(props: {
             {props.t('revokeInvitesBtn')}
           </button>
         </div>
-      </div>
-    </Modal>
-  )
-}
-
-function PairingDialog(props: {
-  readonly roomId: RoomId
-  readonly summary: LocalRoomSummary | undefined
-  readonly onClose: () => void
-  readonly onDecidePairing: (roomId: RoomId, nodeId: NodeId, approve: boolean) => Promise<void>
-  readonly t: (k: OpenPalsLocaleKey) => string
-}) {
-  const { summary, t } = props
-  const isCaptain = summary?.role === 'captain'
-  const [nowMs, setNowMs] = useState(() => Date.now())
-
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000)
-    return () => clearInterval(id)
-  }, [])
-
-  return (
-    <Modal
-      open
-      headless
-      onClose={props.onClose}
-      title={t('pairingDialogTitle')}
-      className="mp-modal"
-    >
-      <ModalHeaderRow
-        title={t('pairingDialogTitle')}
-        badge={<Tag tone="warning">{t('pairingPendingTag')}</Tag>}
-        closeLabel={t('closeDialogLabel')}
-        onClose={props.onClose}
-      />
-
-      <div style={{ padding: '0 24px 20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {isCaptain ? (
-          summary.pendingPairings.length === 0 ? (
-            <div style={{ fontSize: '13px', color: 'var(--dsw-alias-label-secondary)', padding: '8px 0' }}>
-              {t('noPendingPairings')}
-            </div>
-          ) : (
-            summary.pendingPairings.map(p => (
-              <div
-                key={p.nodeId}
-                data-testid={`pairing-row-${p.nodeId}`}
-                style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
-              >
-                {/* Applicant & PubKey Fingerprint Card */}
-                <div
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 'var(--dsw-radius-md, 12px)',
-                    border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
-                    background: 'var(--dsw-alias-card-fill)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '8px',
-                  }}
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                    <span className="mp-mono" style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}>
-                      {t('pairingApplicantPrefix')} @{p.displayName}
-                    </span>
-                    <span className="mp-mono" style={{ fontSize: '11px', color: 'var(--dsw-alias-label-secondary)' }}>
-                      {t('pairingPubKeyPrefix')} {formatShortFingerprint(p.publicKeyFp ?? p.nodeId)}
-                    </span>
-                  </div>
-                  <Tag tone="warning">
-                    {t('pairingRemainingPrefix')} {formatCountdownMMSS(p.expiresAt, nowMs)}
-                  </Tag>
-                </div>
-
-                {/* Large 28px Monospace SAS Display Box */}
-                <div
-                  style={{
-                    padding: '16px',
-                    borderRadius: 'var(--dsw-radius-lg, 16px)',
-                    background: 'var(--dsw-alias-bg-module-platform)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '6px',
-                    textAlign: 'center',
-                  }}
-                >
-                  <span style={{ fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' }}>
-                    {t('pairingSasBoxCaption')}
-                  </span>
-                  <div
-                    data-testid={`captain-sas-${p.nodeId}`}
-                    data-sas={p.sas}
-                    className="mp-mono"
-                    style={{
-                      fontSize: '28px',
-                      fontWeight: 500,
-                      lineHeight: '36px',
-                      color: 'var(--dsw-alias-label-primary)',
-                      whiteSpace: 'pre',
-                    }}
-                  >
-                    {formatSasDisplay(p.sas, true)}
-                  </div>
-                  <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--dsw-alias-state-business-primary)' }}>
-                    {t('pairingMemberMirrorHintPrefix')} {formatSasDisplay(p.sas, false)}
-                    {t('pairingMemberMirrorHintSuffix')}
-                  </span>
-                </div>
-
-                <div style={{ fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' }}>
-                  {t('pairingDialogCaptainDesc')}
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', paddingTop: '4px' }}>
-                  <button
-                    type="button"
-                    className="mp-danger-outline-btn"
-                    data-testid={`reject-pairing-${p.nodeId}`}
-                    onClick={() => void props.onDecidePairing(props.roomId, p.nodeId, false)}
-                  >
-                    {t('rejectPairingBtn')}
-                  </button>
-                  <Button
-                    variant="primary"
-                    data-testid={`approve-pairing-${p.nodeId}`}
-                    onClick={() => void props.onDecidePairing(props.roomId, p.nodeId, true)}
-                  >
-                    {t('approvePairingBtn')}
-                  </Button>
-                </div>
-              </div>
-            ))
-          )
-        ) : (
-          <>
-            <div
-              style={{
-                padding: '18px 16px',
-                borderRadius: 'var(--dsw-radius-lg, 16px)',
-                background: 'var(--dsw-alias-bg-module-platform)',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: '6px',
-                textAlign: 'center',
-              }}
-            >
-              <span style={{ fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' }}>
-                {t('pairingSasBoxCaption')}
-              </span>
-              <div
-                data-testid="member-pairing-dialog-sas"
-                data-sas={summary?.localSas ?? ''}
-                className="mp-mono"
-                style={{
-                  fontSize: '28px',
-                  fontWeight: 500,
-                  lineHeight: '36px',
-                  color: 'var(--dsw-alias-label-primary)',
-                  whiteSpace: 'pre',
-                }}
-              >
-                {formatSasDisplay(summary?.localSas, true)}
-              </div>
-            </div>
-
-            <div style={{ fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' }}>
-              {t('pairingDialogMemberDesc')}
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '4px' }}>
-              <Button variant="ghost" onClick={props.onClose}>
-                {t('closeDialogLabel')}
-              </Button>
-            </div>
-          </>
-        )}
       </div>
     </Modal>
   )

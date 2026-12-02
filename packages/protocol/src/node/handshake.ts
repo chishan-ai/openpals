@@ -37,7 +37,7 @@ import {
   verifyPublicKeyFingerprint,
   type NodeIdentity,
 } from './identity.js'
-import { computeSasCode, constantTimeEqualBytes } from './tokens.js'
+import { constantTimeEqualBytes } from './tokens.js'
 
 const ZERO_32 = Buffer.alloc(32, 0)
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000
@@ -129,13 +129,10 @@ export type ClientHandshakeParams = (
   readonly identity: NodeIdentity
   readonly displayName: string
   readonly handshakeTimeoutMs?: number
-  /** Invoked when Host places a `join` connection in `PairingPending`; displays 6-digit `sas` to member. */
-  readonly onPairingPending?: (info: { sas: string; expiresInSec: number }) => void
 }
 
 export interface ClientHandshakeResult {
   readonly channel: SecureChannel
-  readonly sas?: string
   readonly captainPublicKeyRaw: Uint8Array
   readonly captainPublicKeyB64: string
   readonly accepted: {
@@ -150,7 +147,6 @@ export interface HostHandshakeResult {
   readonly roomId: RoomId
   readonly channel: SecureChannel
   readonly req: VerifiedAuthRequest
-  readonly sas?: string
 }
 
 function hashLengthPrefixed(parts: ReadonlyArray<string | Uint8Array>): Uint8Array {
@@ -415,7 +411,7 @@ function readSingleRawPacket(duplex: FrameDuplex, timeoutMs: number): Promise<Ui
 }
 
 /**
- * Execute member-side E2EE handshake (`join` with PSK + SAS or `resume` with pinned captain key, L1 §4.2, L2 §2.5).
+ * Execute member-side E2EE handshake (`join` with PSK or `resume` with pinned captain key, L1 §4.2, L2 §2.5).
  */
 export async function clientHandshake(
   duplex: FrameDuplex,
@@ -523,7 +519,6 @@ export async function clientHandshake(
   keys.kHostToClient.fill(0)
 
   const channel = new DuplexSecureChannel(duplex, cipher)
-  const sas = params.mode === 'join' ? computeSasCode(transcript) : undefined
 
   const displayName = params.displayName.trim()
   if (displayName.length === 0 || displayName.length > 80) {
@@ -562,21 +557,21 @@ export async function clientHandshake(
       offClose()
     }
 
-    let pairingPings = 0
+    let authPings = 0
     const offFrame = channel.onFrame((rawFrame) => {
       if (settled) return
-      // Respond to encrypted keepalive pings while waiting in `PairingPending` (capped at 60, L1 §4.2)!
+      // Respond to encrypted keepalive pings while awaiting AuthResponse!
       if (
         typeof rawFrame === 'object'
         && rawFrame !== null
         && (rawFrame as { kind?: unknown }).kind === 'ping'
         && typeof (rawFrame as { ts?: unknown }).ts === 'number'
       ) {
-        if (++pairingPings > 60) {
+        if (++authPings > 60) {
           settled = true
           cleanup()
-          channel.close('excessive_pairing_pings')
-          reject(new ProtocolHandshakeError('MALFORMED_AUTH', 'Excessive keepalive pings during pairing'))
+          channel.close('excessive_auth_pings')
+          reject(new ProtocolHandshakeError('MALFORMED_AUTH', 'Excessive keepalive pings during auth'))
           return
         }
         channel.send({ kind: 'pong', ts: (rawFrame as { ts: number }).ts })
@@ -593,13 +588,6 @@ export async function clientHandshake(
       }
 
       const frame = parsed.data
-      if (frame.kind === 'auth.pairing') {
-        if (sas !== undefined) {
-          params.onPairingPending?.({ sas, expiresInSec: frame.expiresInSec })
-        }
-        resetDeadline((frame.expiresInSec + 10) * 1000)
-        return
-      }
       if (frame.kind === 'auth.rejected') {
         settled = true
         cleanup()
@@ -651,7 +639,6 @@ export async function clientHandshake(
 
   return {
     channel,
-    ...(sas === undefined ? {} : { sas }),
     captainPublicKeyRaw: captainPubRaw,
     captainPublicKeyB64: bytesToBase64Url(captainPubRaw),
     accepted,
@@ -832,11 +819,9 @@ export async function hostHandshake(
     throw new ProtocolHandshakeError('INVALID_CLIENT_SIGNATURE', 'AuthRequest Ed25519 signature verification failed')
   }
 
-  const sas = clientHello.mode === 'join' ? computeSasCode(transcript) : undefined
   return {
     roomId: clientHello.roomId,
     channel,
-    ...(sas === undefined ? {} : { sas }),
     req: {
       mode: clientHello.mode,
       nodeId: auth.nodeId,

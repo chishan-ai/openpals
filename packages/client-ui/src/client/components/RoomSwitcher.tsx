@@ -51,22 +51,20 @@ export function RoomSwitcher(props: {
   const otherAttentionCount = props.rooms
     .filter(r => r.roomId !== activeSummary.roomId)
     .reduce((sum, r) => {
-      const att = r.mentionCount > 0
-        ? r.mentionCount
-        : r.pendingPairings.length > 0
-          ? r.pendingPairings.length
-          : r.unreadCount
+      const att = r.mentionCount > 0 ? r.mentionCount : r.unreadCount
       return sum + att
     }, 0)
 
   const activeOnline = activeSummary.connection === 'hosting' || activeSummary.connection === 'connected'
   const subText = activeOnline
     ? `${modeLabel(activeSummary.mode, t)} · ${Math.max(1, props.onlineCount)} ${t('switcherOnlineCountSuffix')}`
-    : activeSummary.connection === 'waiting_pairing'
-      ? t('statusWaitingPairing')
+    : activeSummary.connection === 'connecting'
+      ? t('statusConnecting')
       : activeSummary.connection === 'host_offline'
         ? t('statusHostOffline')
-        : t('statusIdle')
+        : activeSummary.role === 'captain'
+          ? t('statusIdle')
+          : t('statusDisconnected')
 
   return (
     <div ref={rootRef} style={{ position: 'relative', width: '100%' }}>
@@ -187,10 +185,7 @@ export function RoomSwitcher(props: {
           {props.rooms.map((room) => {
             const isActive = room.roomId === activeSummary.roomId
             const roleStr = room.role === 'captain' ? t('roleCaptain') : t('roleMember')
-            const pendingCount = room.pendingPairings.length
-            const roomSub = pendingCount > 0
-              ? `${roleStr} · ${pendingCount} ${t('switcherPendingApplicantSuffix')}`
-              : `${roleStr} · ${modeLabel(room.mode, t)}`
+            const roomSub = `${roleStr} · ${modeLabel(room.mode, t)}`
 
             return (
               <button
@@ -254,23 +249,7 @@ export function RoomSwitcher(props: {
                   </div>
                 </div>
 
-                {pendingCount > 0 || room.connection === 'waiting_pairing' ? (
-                  <span
-                    data-testid={`room-switcher-badge-${room.roomId}`}
-                    style={{
-                      padding: '2px 7px',
-                      borderRadius: '999px',
-                      background: 'var(--dsw-alias-state-warn-tertiary)',
-                      color: 'var(--dsw-alias-state-warn-label)',
-                      fontSize: '11px',
-                      fontWeight: 500,
-                      lineHeight: '15px',
-                      flexShrink: 0,
-                    }}
-                  >
-                    {t('switcherPendingPairingPrefix')} {pendingCount || 1}
-                  </span>
-                ) : room.mentionCount > 0 || room.unreadCount > 0 ? (
+                {room.mentionCount > 0 || room.unreadCount > 0 ? (
                   <span
                     data-testid={`room-switcher-badge-${room.roomId}`}
                     data-count={room.mentionCount > 0 ? room.mentionCount : room.unreadCount}

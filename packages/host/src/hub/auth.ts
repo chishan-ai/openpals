@@ -16,18 +16,8 @@ import {
 } from 'openpals-protocol'
 import { generateSecretToken, type VerifiedAuthRequest } from 'openpals-protocol/node'
 
-export const MAX_PENDING_PAIRINGS = 5
-export const PAIRING_TTL_MS = 180_000
 export const DEFAULT_TICKET_TTL_MS = 24 * 60 * 60 * 1000
 export const DEFAULT_TICKET_MAX_USES = 10
-
-export interface PendingPairingEntry {
-  readonly nodeId: NodeId
-  readonly publicKeyB64: string
-  readonly displayName: string
-  readonly ticketId: string
-  readonly expiresAt: number
-}
 
 export interface NodeRow {
   node_id: string
@@ -123,8 +113,6 @@ export function appendEventRow(
 }
 
 export class HubAuthManager {
-  private readonly pendingPairings = new Map<NodeId, PendingPairingEntry>()
-
   constructor(
     private readonly db: DatabaseSync,
     private relayDoorToken: string,
@@ -138,19 +126,6 @@ export class HubAuthManager {
 
   setRelayDoorToken(nextToken: string): void {
     this.relayDoorToken = nextToken
-  }
-
-  pruneExpiredPairings(nowMs = this.now()): void {
-    for (const [nodeId, entry] of this.pendingPairings) {
-      if (entry.expiresAt <= nowMs) {
-        this.pendingPairings.delete(nodeId)
-      }
-    }
-  }
-
-  listPendingPairings(): PendingPairingEntry[] {
-    this.pruneExpiredPairings()
-    return [...this.pendingPairings.values()]
   }
 
   createTicket(opts?: {
@@ -215,7 +190,6 @@ export class HubAuthManager {
 
   authenticate(req: VerifiedAuthRequest): AuthDecision {
     const nowMs = this.now()
-    this.pruneExpiredPairings(nowMs)
 
     const existingNode = this.db
       .prepare('SELECT * FROM nodes WHERE node_id = ?')
@@ -243,80 +217,49 @@ export class HubAuthManager {
       }
     }
 
-    // `join` mode
-    if (existingNode && (existingNode.status === 'revoked' || existingNode.public_key_b64 !== req.publicKeyB64)) {
-      return { kind: 'rejected', code: 'NODE_REVOKED', message: 'Node has been revoked from this room' }
-    }
-    if (!this.isTicketValid(req.ticketId, nowMs)) {
-      return { kind: 'rejected', code: 'INVALID_TICKET', message: 'Invite ticket is invalid, expired, or exhausted' }
-    }
-    if (!this.pendingPairings.has(req.nodeId) && this.pendingPairings.size >= MAX_PENDING_PAIRINGS) {
-      return { kind: 'rejected', code: 'PAIRING_QUEUE_FULL', message: 'Too many pending pairing requests' }
-    }
-
-    this.pendingPairings.set(req.nodeId, {
-      nodeId: req.nodeId,
-      publicKeyB64: req.publicKeyB64,
-      displayName: req.displayName,
-      ticketId: req.ticketId!,
-      expiresAt: nowMs + PAIRING_TTL_MS,
-    })
-    return { kind: 'pairing', expiresInSec: Math.floor(PAIRING_TTL_MS / 1000) }
-  }
-
-  decidePairing(nodeId: NodeId, approve: boolean): AuthDecision {
-    const nowMs = this.now()
-    const pending = this.pendingPairings.get(nodeId)
-    this.pendingPairings.delete(nodeId)
-    if (!pending || pending.expiresAt <= nowMs) {
-      return { kind: 'rejected', code: 'PAIRING_TIMEOUT', message: 'Pairing request expired or does not exist' }
-    }
-    if (!approve) {
-      return { kind: 'rejected', code: 'PAIRING_DENIED', message: 'Captain declined the pairing request' }
-    }
-
+    // `join` mode: admit directly once ticket and node status are verified
     const committedEvents: Array<{ seq: number; event: DomainEvent }> = []
     let resultActor!: ActorView
     let resultRole: NodeRole = 'member'
 
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const existingNode = this.db
+      const currentNode = this.db
         .prepare('SELECT * FROM nodes WHERE node_id = ?')
-        .get(nodeId) as NodeRow | undefined
-      if (existingNode && (existingNode.status === 'revoked' || existingNode.public_key_b64 !== pending.publicKeyB64)) {
+        .get(req.nodeId) as NodeRow | undefined
+      if (currentNode && (currentNode.status === 'revoked' || currentNode.public_key_b64 !== req.publicKeyB64)) {
         this.db.exec('ROLLBACK')
-        return { kind: 'rejected', code: 'NODE_REVOKED', message: 'Node has been revoked' }
+        return { kind: 'rejected', code: 'NODE_REVOKED', message: 'Node has been revoked from this room' }
       }
-      if (!this.isTicketValid(pending.ticketId, nowMs)) {
+      if (!this.isTicketValid(req.ticketId, nowMs)) {
         this.db.exec('ROLLBACK')
-        return { kind: 'rejected', code: 'INVALID_TICKET', message: 'Ticket became invalid before pairing approval' }
+        return { kind: 'rejected', code: 'INVALID_TICKET', message: 'Invite ticket is invalid, expired, or exhausted' }
       }
 
       this.db
         .prepare('UPDATE invite_tickets SET used_count = used_count + 1 WHERE ticket_id = ?')
-        .run(pending.ticketId)
+        .run(req.ticketId!)
 
-      if (!existingNode) {
+      if (!currentNode) {
         this.db
           .prepare('INSERT INTO nodes (node_id, public_key_b64, display_name, role, status, joined_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-          .run(nodeId, pending.publicKeyB64, pending.displayName, 'member', 'active', nowMs, nowMs)
+          .run(req.nodeId, req.publicKeyB64, req.displayName, 'member', 'active', nowMs, nowMs)
       } else {
-        resultRole = existingNode.role
+        resultRole = currentNode.role
         this.db
           .prepare('UPDATE nodes SET display_name = ?, last_seen_at = ? WHERE node_id = ?')
-          .run(pending.displayName, nowMs, nodeId)
+          .run(req.displayName, nowMs, req.nodeId)
       }
 
-      const nodeRow = this.db.prepare('SELECT * FROM nodes WHERE node_id = ?').get(nodeId) as unknown as NodeRow
+      const nodeRow = this.db.prepare('SELECT * FROM nodes WHERE node_id = ?').get(req.nodeId) as unknown as NodeRow
       const nodeEvent: DomainEvent = { type: 'node.upserted', node: mapNodeRow(nodeRow) }
 
       let humanRow = this.db
         .prepare("SELECT * FROM actors WHERE node_id = ? AND kind = 'human'")
-        .get(nodeId) as ActorRow | undefined
+        .get(req.nodeId) as ActorRow | undefined
       if (!humanRow) {
         const actorId = createActorId(nowMs)
-        const handle = allocateUniqueHumanHandle(this.db, pending.displayName)
+        const handle = allocateUniqueHumanHandle(this.db, req.displayName)
         this.db
           .prepare(`
             INSERT INTO actors (
@@ -324,12 +267,12 @@ export class HubAuthManager {
               role_summary, capabilities_json, enabled, created_at
             ) VALUES (?, ?, 'human', NULL, ?, ?, '', '[]', 1, ?)
           `)
-          .run(actorId, nodeId, handle, pending.displayName, nowMs)
+          .run(actorId, req.nodeId, handle, req.displayName, nowMs)
         humanRow = this.db.prepare('SELECT * FROM actors WHERE actor_id = ?').get(actorId) as unknown as ActorRow
       } else {
         this.db
           .prepare('UPDATE actors SET display_name = ?, enabled = 1 WHERE actor_id = ?')
-          .run(pending.displayName, humanRow.actor_id)
+          .run(req.displayName, humanRow.actor_id)
         humanRow = this.db.prepare('SELECT * FROM actors WHERE actor_id = ?').get(humanRow.actor_id) as unknown as ActorRow
       }
 
@@ -361,7 +304,6 @@ export class HubAuthManager {
     events: Array<{ seq: number; event: DomainEvent }>
   } {
     const nowMs = this.now()
-    this.pendingPairings.delete(nodeId)
     const existingNode = this.db
       .prepare('SELECT * FROM nodes WHERE node_id = ?')
       .get(nodeId) as NodeRow | undefined

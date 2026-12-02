@@ -51,12 +51,3 @@ export function deriveRelayJoinToken(psk: Uint8Array, roomId: RoomId): string {
   )
   return bytesToBase64Url(new Uint8Array(derived))
 }
-
-/**
- * Compute 6-digit numeric SAS pairing code locally from 32-byte handshake transcript hash (L1 §4.2).
- */
-export function computeSasCode(transcript: Uint8Array): string {
-  const digest = createHash('sha256').update('dshm-sas-v1').update(Buffer.from(transcript)).digest()
-  const num = digest.readUInt32BE(0) % 1_000_000
-  return String(num).padStart(6, '0')
-}

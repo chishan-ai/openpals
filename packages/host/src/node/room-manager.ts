@@ -444,12 +444,6 @@ export class RoomManager {
     }
   }
 
-  async decidePairing(roomId: RoomId, nodeId: NodeId, approve: boolean): Promise<void> {
-    const bundle = this.requireHostedRoom(roomId)
-    bundle.coordinator.decidePairing(nodeId, approve)
-    this.refreshRoomsObservable()
-  }
-
   async kickNode(roomId: RoomId, nodeId: NodeId): Promise<void> {
     const bundle = this.requireHostedRoom(roomId)
     const res = bundle.coordinator.kickNode(nodeId)
@@ -739,11 +733,10 @@ export class RoomManager {
     })
 
     const security = this.buildRoomSecurity(roomId, psk, hub.relayDoorToken, relayMeta)
-    const coordinator = new HubSyncCoordinator(hub, this.supervisor, security, this.now)
+    const coordinator = new HubSyncCoordinator(hub, this.supervisor, security)
     const node = new CaptainRoomNode({
       hub,
       registry: this.registry,
-      coordinator,
     })
 
     const offSummary = node.summary.subscribe(() => this.refreshRoomsObservable())
@@ -874,7 +867,6 @@ export class RoomManager {
           connection: 'idle',
           unreadCount: 0,
           mentionCount: 0,
-          pendingPairings: [],
         })
       }
     }

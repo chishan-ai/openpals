@@ -587,13 +587,7 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
       }
     }
 
-    // 2. Verify 6-digit SAS matches on both Alice and Bob, then Alice approves pairing
-    const alicePairing = await waitFor(() => alice.mp.rooms.current[0]?.pendingPairings[0])
-    const bobSas = await waitFor(() => bob.mp.rooms.current[0]?.localSas)
-    expect(alicePairing.sas).toMatch(/^\d{6}$/)
-    expect(bobSas).toBe(alicePairing.sas)
-
-    await alice.mp.decidePairing(roomId, alicePairing.nodeId, true)
+    // 2. Wait for Bob to connect directly via invite
     await waitFor(() => bob.mp.rooms.current[0]?.connection === 'connected')
 
     // 3. Bind `@a1-fe`, `@a2-qa` on Alice and `@b1-api` on Bob
@@ -774,8 +768,6 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
     const hosted = await alice.mp.hostRoom({ name: 'Guard-Room', mode: 'direct' })
     const roomId = hosted.roomId
     await bob.mp.joinRoom({ inviteUri: hosted.invite })
-    const pairing = await waitFor(() => alice.mp.rooms.current[0]?.pendingPairings[0])
-    await alice.mp.decidePairing(roomId, pairing.nodeId, true)
     await waitFor(() => bob.mp.rooms.current[0]?.connection === 'connected')
 
     await alice.mp.bindAgent({

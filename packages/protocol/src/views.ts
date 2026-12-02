@@ -59,7 +59,6 @@ export const RoomConnectionStateSchema = z.enum([
   'idle',
   'hosting',
   'connecting',
-  'waiting_pairing',
   'connected',
   'host_offline',
 ])
@@ -206,15 +205,6 @@ export const WakeViewSchema = z.object({
 })
 export type WakeView = z.infer<typeof WakeViewSchema>
 
-export const PendingPairingViewSchema = z.object({
-  nodeId: NodeIdSchema,
-  displayName: z.string().min(1).max(80),
-  sas: z.string().regex(/^\d{6}$/),
-  expiresAt: z.number().int().nonnegative(),
-  publicKeyFp: z.string().min(8).max(128).optional(),
-})
-export type PendingPairingView = z.infer<typeof PendingPairingViewSchema>
-
 export const InviteTicketSummarySchema = z.object({
   ticketId: z.string().min(1).max(80).optional(),
   maxUses: z.number().int().positive(),
@@ -247,8 +237,6 @@ export const LocalRoomSummarySchema = z.object({
   connection: RoomConnectionStateSchema,
   unreadCount: z.number().int().nonnegative(),
   mentionCount: z.number().int().nonnegative(),
-  pendingPairings: z.array(PendingPairingViewSchema),
-  localSas: z.string().regex(/^\d{6}$/).optional(),
   lastError: z.string().optional(),
 })
 export type LocalRoomSummary = z.infer<typeof LocalRoomSummarySchema>

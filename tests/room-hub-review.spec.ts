@@ -55,9 +55,8 @@ describe('M2 RoomHub review regressions (T1)', () => {
     const joinMember = (name: string) => {
       const id = generateNodeIdentity(name)
       const ticketId = hub.createTicket().ticketId
-      expect(hub.authenticate({ mode: 'join', nodeId: id.nodeId, publicKeyB64: id.publicKeyB64, displayName: name, ticketId }).kind).toBe('pairing')
-      const dec = hub.decidePairing(id.nodeId, true)
-      if (dec.kind !== 'accepted') throw new Error('pairing failed')
+      const dec = hub.authenticate({ mode: 'join', nodeId: id.nodeId, publicKeyB64: id.publicKeyB64, displayName: name, ticketId })
+      if (dec.kind !== 'accepted') throw new Error('join failed')
       hub.setNodeOnline(id.nodeId, true)
       return { nodeId: id.nodeId, publicKeyB64: id.publicKeyB64, actor: dec.actor }
     }
@@ -366,7 +365,7 @@ describe('M2 RoomHub review regressions (T1)', () => {
       const dave = generateNodeIdentity('Dave')
       expect(reopened.authenticate({
         mode: 'join', nodeId: dave.nodeId, publicKeyB64: dave.publicKeyB64, displayName: 'Dave', ticketId: ticket.ticketId,
-      }).kind).toBe('pairing')
+      }).kind).toBe('accepted')
     } finally {
       reopened.close()
     }

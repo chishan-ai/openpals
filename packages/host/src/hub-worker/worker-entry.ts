@@ -15,7 +15,6 @@ import {
   type SyncFrame,
 } from 'openpals-protocol'
 import {
-  computeSasCode,
   deriveNodeId,
   hostHandshake,
   type HostedRoomSecurity,
@@ -50,10 +49,10 @@ export type MainToWorker =
 
 /** `hub-worker` -> Main thread IPC contract (only decrypted & Zod-validated frames cross IPC, L2 §2.4). */
 export type WorkerToMain =
-  | { t: 'ready'; nodeIdSample: string; sasSample: string }
-  | { t: 'listening'; host: string; port: number; nodeIdSample: string; sasSample: string }
+  | { t: 'ready'; nodeIdSample: string }
+  | { t: 'listening'; host: string; port: number; nodeIdSample: string }
   | { t: 'relay_bound'; roomId: RoomId }
-  | { t: 'auth'; connKey: string; roomId: RoomId; req: VerifiedAuthRequest; sas?: string }
+  | { t: 'auth'; connKey: string; roomId: RoomId; req: VerifiedAuthRequest }
   | { t: 'frame'; connKey: string; roomId: RoomId; nodeId: NodeId; frame: SyncFrame | CommandFrame | ClientEphemeralFrame }
   | { t: 'closed'; connKey: string; roomId: RoomId; reason: string }
 
@@ -64,7 +63,7 @@ interface ActiveWorkerConn {
   readonly channel: SecureChannel
   authenticated: boolean
   lastPongMs: number
-  pairingTimer: ReturnType<typeof setTimeout> | undefined
+  authTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 class IpHandshakeLimiter {
@@ -150,9 +149,8 @@ function registerVerifiedConnection(params: {
   roomId: RoomId
   req: VerifiedAuthRequest
   channel: SecureChannel
-  sas?: string
 }): void {
-  const { roomId, req, channel, sas } = params
+  const { roomId, req, channel } = params
   if (shuttingDown || !rooms.has(roomId)) {
     channel.close('room_closed')
     return
@@ -166,20 +164,20 @@ function registerVerifiedConnection(params: {
     channel,
     authenticated: false,
     lastPongMs: Date.now(),
-    pairingTimer: setTimeout(() => {
+    authTimer: setTimeout(() => {
       if (!conn.authenticated) {
-        channel.close('pairing_worker_timeout')
+        channel.close('auth_decision_timeout')
       }
-    }, 195_000),
+    }, 15_000),
   }
-  conn.pairingTimer?.unref?.()
+  conn.authTimer?.unref?.()
   conns.set(connKey, conn)
 
   channel.onFrame((rawFrame) => {
     if (!conns.has(connKey)) return
 
     if (!conn.authenticated) {
-      // During Auth/PairingPending only encrypted ping/pong keepalives are allowed (L1 §4.2)
+      // During pre-auth wait only encrypted ping/pong keepalives are allowed
       const hb = HeartbeatFrameSchema.safeParse(rawFrame)
       if (!hb.success) {
         channel.close('pre_auth_frame_rejected')
@@ -220,8 +218,8 @@ function registerVerifiedConnection(params: {
     const existing = conns.get(connKey)
     if (!existing) return
     conns.delete(connKey)
-    if (existing.pairingTimer !== undefined) {
-      clearTimeout(existing.pairingTimer)
+    if (existing.authTimer !== undefined) {
+      clearTimeout(existing.authTimer)
     }
     port.postMessage({
       t: 'closed',
@@ -236,7 +234,6 @@ function registerVerifiedConnection(params: {
     connKey,
     roomId,
     req,
-    ...(sas === undefined ? {} : { sas }),
   } satisfies WorkerToMain)
 }
 
@@ -295,7 +292,6 @@ function startInboundServer(): void {
       host: actualHost,
       port: actualPort,
       nodeIdSample: deriveNodeId(sampleBytes),
-      sasSample: computeSasCode(sampleBytes),
     } satisfies WorkerToMain)
   })
 }
@@ -353,7 +349,6 @@ if (init.lazyListen) {
   port.postMessage({
     t: 'ready',
     nodeIdSample: deriveNodeId(sampleBytes),
-    sasSample: computeSasCode(sampleBytes),
   } satisfies WorkerToMain)
 } else {
   startInboundServer()
@@ -413,15 +408,11 @@ port.on('message', (msg: MainToWorker) => {
         break
       }
       const decision = parsed.data
-      if (decision.kind === 'pairing') {
-        conn.channel.send({ kind: 'auth.pairing', expiresInSec: decision.expiresInSec })
-        break
+      if (conn.authTimer !== undefined) {
+        clearTimeout(conn.authTimer)
+        conn.authTimer = undefined
       }
       if (decision.kind === 'rejected') {
-        if (conn.pairingTimer !== undefined) {
-          clearTimeout(conn.pairingTimer)
-          conn.pairingTimer = undefined
-        }
         conn.channel.send({
           kind: 'auth.rejected',
           code: decision.code,
@@ -431,10 +422,6 @@ port.on('message', (msg: MainToWorker) => {
         break
       }
       // `accepted`: flip `authenticated = true` BEFORE sending `auth.accepted` so immediate `sync.hello` succeeds!
-      if (conn.pairingTimer !== undefined) {
-        clearTimeout(conn.pairingTimer)
-        conn.pairingTimer = undefined
-      }
       conn.authenticated = true
       conn.lastPongMs = Date.now()
       conn.channel.send({

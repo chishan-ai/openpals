@@ -55,7 +55,7 @@ export function mountRoomSlashCommand(
           const { roomId } = await manager.joinRoom({ inviteUri: rawInvite })
           return {
             kind: 'success',
-            text: `Joining room ${roomId} — verify the 6-digit pairing code with the room captain.`,
+            text: `Joining room ${roomId}…`,
           }
         }
 

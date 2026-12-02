@@ -226,7 +226,7 @@ async function createRelayHostInstance(opts: {
 }
 
 describe('M5b Blind Relay E2EE Transport, Token Rotation & Zero-Inbound Collaboration (T2)', () => {
-  it('completes zero-inbound-port pairing, message sync & cross-machine Agent wakeup while keeping relay 100% blind to E2EE ciphertext', async () => {
+  it('completes zero-inbound-port join, message sync & cross-machine Agent wakeup while keeping relay 100% blind to E2EE ciphertext', async () => {
     const observedFrames: ObservedRelayFrame[] = []
     const relay = await startBlindRelayServer({
       host: '127.0.0.1',
@@ -270,13 +270,8 @@ describe('M5b Blind Relay E2EE Transport, Token Rotation & Zero-Inbound Collabor
     expect(alice.mp.manager.workerPort).toBe(0)
     expect(bob.mp.manager.workerPort).toBe(0)
 
-    // 2. Bob joins via relay invite URI -> SAS verification -> Alice approves
+    // 2. Bob joins directly via relay invite URI
     await bob.mp.joinRoom({ inviteUri: invite })
-    const alicePairing = await waitFor(() => alice.mp.rooms.current[0]?.pendingPairings[0])
-    const bobSas = await waitFor(() => bob.mp.rooms.current[0]?.localSas)
-    expect(bobSas).toBe(alicePairing.sas)
-
-    await alice.mp.decidePairing(roomId, alicePairing.nodeId, true)
     await waitFor(() => bob.mp.rooms.current[0]?.connection === 'connected')
 
     // Still zero inbound ports on both nodes!
@@ -353,16 +348,12 @@ describe('M5b Blind Relay E2EE Transport, Token Rotation & Zero-Inbound Collabor
       relayUrl: relay.url,
     })
 
-    // 1. Bob & Charlie both join & pair with `inviteV1` (create a second ticket for Charlie)
+    // 1. Bob & Charlie both join with `inviteV1` (create a second ticket for Charlie)
     await bob.mp.joinRoom({ inviteUri: inviteV1 })
-    const pairBob = await waitFor(() => alice.mp.rooms.current[0]?.pendingPairings[0])
-    await alice.mp.decidePairing(roomId, pairBob.nodeId, true)
     await waitFor(() => bob.mp.rooms.current[0]?.connection === 'connected')
 
     const inviteForCharlie = await alice.mp.createInvite(roomId)
     await charlie.mp.joinRoom({ inviteUri: inviteForCharlie })
-    const pairCharlie = await waitFor(() => alice.mp.rooms.current[0]?.pendingPairings[0])
-    await alice.mp.decidePairing(roomId, pairCharlie.nodeId, true)
     await waitFor(() => charlie.mp.rooms.current[0]?.connection === 'connected')
 
     const oldDoorToken = bob.mp.manager.registry.get(roomId)!.relayDoorToken!

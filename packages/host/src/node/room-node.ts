@@ -35,7 +35,6 @@ import {
   type SecureChannel,
 } from 'openpals-protocol/node'
 import type { RoomHub } from '../hub/room-hub.js'
-import type { HubSyncCoordinator } from './sync-session.js'
 import { MirrorBaselineError, MirrorSeqGapError, MirrorStore, type MessagePage } from './mirror-store.js'
 import type { RoomRegistryStore } from '../storage/local-files.js'
 import type { ConnectEndpoint, Transport } from '../transport/direct-transport.js'
@@ -111,9 +110,6 @@ export interface RoomNode {
 const TERMINAL_AUTH_CODES = new Set<HandshakeErrorCode>([
   'NODE_REVOKED',
   'INVALID_TICKET',
-  'PAIRING_DENIED',
-  'PAIRING_TIMEOUT',
-  'PAIRING_QUEUE_FULL',
   'CAPTAIN_FINGERPRINT_MISMATCH',
   'CAPTAIN_KEY_MISMATCH',
   'INVALID_HOST_SIGNATURE',
@@ -126,7 +122,6 @@ const TERMINAL_AUTH_CODES = new Set<HandshakeErrorCode>([
 export interface CaptainRoomNodeOptions {
   readonly hub: RoomHub
   readonly registry: RoomRegistryStore
-  readonly coordinator?: HubSyncCoordinator
 }
 
 export class CaptainRoomNode implements RoomNode {
@@ -139,7 +134,6 @@ export class CaptainRoomNode implements RoomNode {
   private readonly wakeListeners = new Set<(wake: WakeView) => void>()
   private readonly frameListeners = new Set<(frame: SyncFrame | PushFrame) => void>()
   private readonly offCommitted: () => void
-  private readonly offPairings?: () => void
   private closed = false
 
   constructor(private readonly opts: CaptainRoomNodeOptions) {
@@ -170,12 +164,6 @@ export class CaptainRoomNode implements RoomNode {
         }
       }
     })
-
-    if (opts.coordinator) {
-      this.offPairings = opts.coordinator.onPendingPairingsChanged(() => {
-        if (!this.closed) this.summary.set(this.buildSummary())
-      })
-    }
   }
 
   async send(
@@ -240,7 +228,6 @@ export class CaptainRoomNode implements RoomNode {
     if (this.closed) return
     this.closed = true
     this.offCommitted()
-    this.offPairings?.()
     this.connection.set('idle')
     this.wakeListeners.clear()
     this.frameListeners.clear()
@@ -290,7 +277,6 @@ export class CaptainRoomNode implements RoomNode {
       connection: this.connection.current,
       unreadCount,
       mentionCount,
-      pendingPairings: this.opts.coordinator?.listPendingPairings() ?? [],
     }
   }
 }
@@ -337,7 +323,6 @@ export class MemberRoomNode implements RoomNode {
   private connectAbort: AbortController | undefined
   private reconnectTimer: ReturnType<typeof setTimeout> | undefined
   private pendingInvite: InviteTarget | undefined
-  private localSas: string | undefined
   private lastError: string | undefined
   private humanActor: ActorView | undefined
   private closed = false
@@ -494,7 +479,6 @@ export class MemberRoomNode implements RoomNode {
           return
         }
 
-        this.localSas = undefined
         this.lastError = undefined
         this.humanActor = hsResult.accepted.actor
         this.persistAcceptedRegistry(endpoint, hsResult.captainPublicKeyB64, hsResult.accepted.relayDoorToken)
@@ -507,7 +491,6 @@ export class MemberRoomNode implements RoomNode {
         })
       } catch (err) {
         this.opts.mirror.abortBaseline()
-        this.localSas = undefined
 
         if (this.closed) return
         if (err instanceof RelayConnectError) {
@@ -588,10 +571,6 @@ export class MemberRoomNode implements RoomNode {
         identity: this.opts.identity,
         displayName: this.opts.displayName,
         handshakeTimeoutMs: this.opts.handshakeTimeoutMs,
-        onPairingPending: ({ sas }) => {
-          this.localSas = sas
-          this.setConnection('waiting_pairing')
-        },
       })
     }
 
@@ -847,8 +826,6 @@ export class MemberRoomNode implements RoomNode {
       connection: this.connection.current,
       unreadCount: this.opts.mirror.countUnread(lastReadSeq, localActorIds),
       mentionCount: this.opts.mirror.countMentions(lastReadSeq, localHandles, localActorIds),
-      pendingPairings: [],
-      ...(this.localSas === undefined ? {} : { localSas: this.localSas }),
       ...(this.lastError === undefined ? {} : { lastError: this.lastError }),
     }
   }

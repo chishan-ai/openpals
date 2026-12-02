@@ -64,6 +64,7 @@ export function ChannelView(props: {
   readonly actors: readonly ActorView[]
   readonly activities: readonly AgentActivityState[]
   readonly online: boolean
+  readonly connecting?: boolean
   readonly onSendMessage: (bodyMd: string, blocks?: MessageBlock[]) => Promise<void>
   readonly onOpenThread: (threadId: ThreadId) => void
   readonly onStartReplyThread: (rootMessageId: MessageId) => void
@@ -196,7 +197,7 @@ export function ChannelView(props: {
     >
       {!props.online && (
         <div
-          data-testid="offline-mirror-banner"
+          data-testid={props.connecting ? 'connecting-room-banner' : 'offline-mirror-banner'}
           className="mp-hairline-b"
           style={{
             padding: '8px 18px',
@@ -205,7 +206,7 @@ export function ChannelView(props: {
             color: 'var(--dsw-alias-label-secondary)',
           }}
         >
-          {props.t('offlineReadonlyBanner')}
+          {props.t(props.connecting ? 'connectingBanner' : 'offlineReadonlyBanner')}
         </div>
       )}
 

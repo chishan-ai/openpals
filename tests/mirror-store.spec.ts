@@ -51,12 +51,11 @@ describe('M3a local storage & member MirrorStore (T1)', () => {
     if (room?.type !== 'room') throw new Error('no room part')
     const alice = room.actors[0]!
     const bobId = generateNodeIdentity()
-    hub.authenticate({
+    const dec = hub.authenticate({
       mode: 'join', nodeId: bobId.nodeId, publicKeyRaw: bobId.publicKeyRaw, publicKeyB64: bobId.publicKeyB64,
       displayName: 'Bob', ticketId: hub.createTicket().ticketId,
     })
-    const dec = hub.decidePairing(bobId.nodeId, true)
-    if (dec.kind !== 'accepted') throw new Error('pairing failed')
+    if (dec.kind !== 'accepted') throw new Error('join failed')
     let n = 0
     const cmd = (nodeId: NodeId, actorId: ActorId, action: CommandAction, causeSeqs?: number[]) => {
       const res = hub.execute(nodeId, { kind: 'cmd', reqId: `q${++n}`, actorId, ...(causeSeqs ? { causeSeqs } : {}), action })

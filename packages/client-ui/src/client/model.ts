@@ -47,7 +47,6 @@ export type DialogState =
   | { readonly kind: 'host'; readonly initialMode?: InviteMode; readonly initialName?: string }
   | { readonly kind: 'join' }
   | { readonly kind: 'invite'; readonly roomId: RoomId; readonly latestInvite?: string }
-  | { readonly kind: 'pairing'; readonly roomId: RoomId }
   | { readonly kind: 'bind_agent'; readonly roomId: RoomId }
 
 export type InspectorTab = 'tasks' | 'members' | null
@@ -214,6 +213,7 @@ export class ClientRoomModel {
   })
 
   private stagingParts: BaselinePart[] = []
+  private stagingAtSeq: number | null = null
   private readonly listeners = new Set<() => void>()
   private readonly pendingRpcs = new Map<string, PendingRpc>()
   private readonly pendingCmds = new Map<string, PendingCmd>()
@@ -292,6 +292,12 @@ export class ClientRoomModel {
   selectRoom(roomId: RoomId | null): void {
     if (this.snapshot.activeRoomId === roomId) return
     this.stagingParts = []
+    this.stagingAtSeq = null
+    const targetSummary = roomId ? this.snapshot.rooms.find(r => r.roomId === roomId) : undefined
+    const terminalMemberErr =
+      targetSummary?.role === 'member' && targetSummary.connection === 'idle' && targetSummary.lastError
+        ? targetSummary.lastError
+        : null
     this.update({
       activeRoomId: roomId,
       activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
@@ -301,7 +307,7 @@ export class ClientRoomModel {
       searchQuery: '',
       searchResults: null,
       searchBusy: false,
-      lastError: null,
+      lastError: terminalMemberErr,
     })
     this.sendRaw({ kind: 'room.set_active', roomId })
   }
@@ -424,6 +430,7 @@ export class ClientRoomModel {
       summary.mode === 'tunnel' ? 90_000 : 12_000,
     )
     this.stagingParts = []
+    this.stagingAtSeq = null
     this.update({
       activeRoomId: res.roomId,
       lastError: null,
@@ -440,8 +447,20 @@ export class ClientRoomModel {
       inviteUri: input.inviteUri,
       ...(input.displayName ? { displayName: input.displayName } : {}),
     })
-    this.selectRoom(res.roomId)
-    this.openDialog({ kind: 'pairing', roomId: res.roomId })
+    if (this.snapshot.activeRoomId === res.roomId) {
+      this.stagingParts = []
+      this.stagingAtSeq = null
+      const summary = this.snapshot.rooms.find(r => r.roomId === res.roomId)
+      const terminalErr =
+        summary?.role === 'member' && summary.connection === 'idle' && summary.lastError
+          ? summary.lastError
+          : null
+      this.update({ lastError: terminalErr })
+      this.sendRaw({ kind: 'room.set_active', roomId: res.roomId })
+    } else {
+      this.selectRoom(res.roomId)
+    }
+    this.closeDialog()
     return res
   }
 
@@ -510,15 +529,6 @@ export class ClientRoomModel {
         : {}),
     })
     void this.fetchInviteStatus(roomId).catch(() => {})
-  }
-
-  async decidePairing(roomId: RoomId, nodeId: NodeId, approve: boolean): Promise<void> {
-    await this.callRegistry({
-      kind: 'registry.pairing_decide',
-      roomId,
-      nodeId,
-      approve,
-    })
   }
 
   async kickNode(roomId: RoomId, nodeId: NodeId): Promise<void> {
@@ -790,18 +800,21 @@ export class ClientRoomModel {
 
       case 'registry.updated': {
         const idx = this.snapshot.rooms.findIndex(r => r.roomId === frame.room.roomId)
+        const prevRoom = idx === -1 ? undefined : this.snapshot.rooms[idx]
         const nextRooms = idx === -1
           ? [...this.snapshot.rooms, frame.room]
           : this.snapshot.rooms.map((r, i) => (i === idx ? frame.room : r))
         const totalMentions = nextRooms.reduce((s, r) => s + r.mentionCount, 0)
-        // Auto-close member pairing dialog once `connection` moves from `waiting_pairing` to `connected`!
-        const nextDialog =
-          this.snapshot.dialog?.kind === 'pairing'
-          && this.snapshot.dialog.roomId === frame.room.roomId
-          && frame.room.role === 'member'
-          && frame.room.connection === 'connected'
-            ? null
-            : this.snapshot.dialog
+        // Surface terminal handshake/admission failure on member rooms (`connection === 'idle'` + `lastError`)
+        const nextLastError =
+          frame.room.role === 'member'
+          && frame.room.connection === 'idle'
+          && frame.room.lastError
+          && frame.room.lastError !== prevRoom?.lastError
+            ? frame.room.lastError
+            : frame.room.roomId === this.snapshot.activeRoomId && frame.room.connection === 'connected'
+              ? null
+              : this.snapshot.lastError
         // Clear stale online presence / agent activities if the active room went offline or stopped!
         const isActiveOffline =
           frame.room.roomId === this.snapshot.activeRoomId
@@ -812,7 +825,7 @@ export class ClientRoomModel {
         this.update({
           rooms: nextRooms,
           totalMentions,
-          dialog: nextDialog,
+          lastError: nextLastError,
           ...(isActiveOffline && this.snapshot.activeRoom
             ? {
                 activeRoom: {
@@ -876,10 +889,26 @@ export class ClientRoomModel {
       case 'sync.hello':
         return
       case 'sync.baseline_chunk':
-        if (payload.index === 0) this.stagingParts = []
+        if (payload.index === 0) {
+          this.stagingParts = [payload.part]
+          this.stagingAtSeq = payload.atSeq
+          return
+        }
+        if (this.stagingAtSeq !== payload.atSeq || this.stagingParts.length !== payload.index) {
+          // Ignore orphan mid-stream chunk if browser subscribed after chunk 0
+          this.stagingParts = []
+          this.stagingAtSeq = null
+          return
+        }
         this.stagingParts.push(payload.part)
         return
       case 'sync.baseline_end': {
+        if (this.stagingAtSeq !== payload.atSeq || this.stagingParts.length !== payload.totalChunks) {
+          this.stagingParts = []
+          this.stagingAtSeq = null
+          return
+        }
+        this.stagingAtSeq = null
         let next = emptyActiveRoom(roomId)
         const messagesByChannel: Record<string, MessageView[]> = {}
         const nodes: NodeView[] = []

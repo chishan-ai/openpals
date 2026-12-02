@@ -233,20 +233,41 @@ export class BrowserChannel {
         if (frame.roomId !== null) {
           const node = this.manager.getRoomNode(frame.roomId)
           if (node) {
+            const initialAtSeq = node.view.current.lastAppliedSeq
             this.pushInitialRoomState(ws, frame.roomId, node)
             const targetRoomId = frame.roomId
+            let sawBaselineStart = false
             state.unsubActiveRoom = this.manager.subscribe(targetRoomId, (subFrame) => {
               if (state.activeRoomId !== targetRoomId) return
-              if (
-                subFrame.kind === 'sync.hello'
-                || subFrame.kind === 'sync.baseline_chunk'
-                || subFrame.kind === 'sync.baseline_end'
-                || subFrame.kind === 'sync.catchup_done'
-              ) {
-                this.send(ws, { kind: 'room.sync', roomId: targetRoomId, payload: subFrame })
-              } else {
-                this.send(ws, { kind: 'room.push', roomId: targetRoomId, payload: subFrame })
+              if (subFrame.kind === 'sync.hello') {
+                return
               }
+              if (subFrame.kind === 'sync.baseline_chunk') {
+                if (subFrame.index === 0) {
+                  sawBaselineStart = true
+                }
+                if (sawBaselineStart) {
+                  this.send(ws, { kind: 'room.sync', roomId: targetRoomId, payload: subFrame })
+                }
+                return
+              }
+              if (subFrame.kind === 'sync.baseline_end') {
+                if (sawBaselineStart) {
+                  this.send(ws, { kind: 'room.sync', roomId: targetRoomId, payload: subFrame })
+                }
+                return
+              }
+              if (subFrame.kind === 'sync.catchup_done') {
+                if (!sawBaselineStart && node.view.current.lastAppliedSeq > initialAtSeq) {
+                  // Subscription attached mid-baseline or mid-catchup; push a fresh full snapshot now that node caught up!
+                  this.pushInitialRoomState(ws, targetRoomId, node)
+                } else {
+                  this.send(ws, { kind: 'room.sync', roomId: targetRoomId, payload: subFrame })
+                }
+                sawBaselineStart = false
+                return
+              }
+              this.send(ws, { kind: 'room.push', roomId: targetRoomId, payload: subFrame })
             })
           } else {
             const offlineSnap = this.manager.readStoppedRoomSnapshot(frame.roomId)
@@ -368,13 +389,6 @@ export class BrowserChannel {
           await this.manager.revokeInvites(frame.roomId, {
             ...(frame.rotatePsk === undefined ? {} : { rotatePsk: frame.rotatePsk }),
           })
-          return {}
-        })
-        return
-
-      case 'registry.pairing_decide':
-        await this.replyRegistry(ws, frame.reqId, async () => {
-          await this.manager.decidePairing(frame.roomId, frame.nodeId, frame.approve)
           return {}
         })
         return

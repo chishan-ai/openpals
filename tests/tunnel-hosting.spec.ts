@@ -173,18 +173,6 @@ describe('Managed 1-Click Tunnel Hosting (`mode: "tunnel"`) & CLI Integration', 
     expect(parsedInvite.authority).toBe(tunnelProvider.currentEndpoint!.authority)
 
     await bob.joinRoom({ inviteUri: hosted.invite, displayName: 'Bob' })
-
-    const pending = await waitFor(() => {
-      const s = alice.rooms.current.find(r => r.roomId === hosted.roomId)
-      return s?.pendingPairings[0]
-    })
-    const bobSas = await waitFor(() => {
-      const s = bob.rooms.current.find(r => r.roomId === hosted.roomId)
-      return s?.localSas
-    })
-    expect(pending.sas).toBe(bobSas)
-
-    await alice.decidePairing(hosted.roomId, pending.nodeId, true)
     await waitFor(() => bob.rooms.current.find(r => r.roomId === hosted.roomId)?.connection === 'connected')
 
     // Send a message from Bob over the tunnel and verify Alice receives it

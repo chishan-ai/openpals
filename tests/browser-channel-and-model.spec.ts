@@ -398,7 +398,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     ws.close()
   })
 
-  it('drives full ClientRoomModel workflow across two nodes: host, join + SAS pairing, create channel, message, thread reply & resolve, and leave', async () => {
+  it('drives full ClientRoomModel workflow across two nodes: host, direct join, create channel, message, thread reply & resolve, and leave', async () => {
     const aliceHost = await spawnHostWithHttpUpgrade('Alice')
     const bobHost = await spawnHostWithHttpUpgrade('Bob')
 
@@ -423,18 +423,10 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     })
     await waitFor(() => aliceModel.current.activeRoom?.room?.roomId === hosted.roomId)
 
-    // 2. Bob joins via `ClientRoomModel.joinRoom` -> opens PairingDialog -> SAS matches -> Alice approves!
+    // 2. Bob joins via `ClientRoomModel.joinRoom` -> closes join dialog and connects directly!
     await bobModel.joinRoom({ inviteUri: hosted.invite, displayName: 'Bob UI' })
-    expect(bobModel.current.dialog).toEqual({ kind: 'pairing', roomId: hosted.roomId })
-
-    const alicePending = await waitFor(() => aliceModel.current.rooms[0]?.pendingPairings[0])
-    const bobSas = await waitFor(() => bobModel.current.rooms[0]?.localSas)
-    expect(bobSas).toBe(alicePending.sas)
-
-    await aliceModel.decidePairing(hosted.roomId, alicePending.nodeId, true)
-    await waitFor(() => bobModel.current.rooms[0]?.connection === 'connected')
-    // Pairing dialog auto-closed on Bob once connected!
     expect(bobModel.current.dialog).toBeNull()
+    await waitFor(() => bobModel.current.rooms[0]?.connection === 'connected')
     await waitFor(() => (bobModel.current.activeRoom?.actors.length ?? 0) >= 2)
 
     // 3. Alice creates channel `#design` and posts a root message; Bob sees it in real time and replies in a Thread!
@@ -503,12 +495,10 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
       phase: 'thinking',
     })
 
-    // 1. Bob boots with `joinInvite: singleUseInvite` (`maxUses: 1`), pairs, and sees `@a1-fe` thinking
+    // 1. Bob boots with `joinInvite: singleUseInvite` (`maxUses: 1`), connects directly, and sees `@a1-fe` thinking
     const bobRoot = mkdtempSync(join(tmpdir(), 'dsh-mp-m7-rev-bob-'))
     tempDirs.push(bobRoot)
     const bobHost1 = await spawnHostWithHttpUpgrade('Bob', { rootDir: bobRoot, joinInvite: singleUseInvite })
-    const pairing = await waitFor(() => aliceModel.current.rooms[0]?.pendingPairings[0])
-    await aliceModel.decidePairing(hosted.roomId, pairing.nodeId, true)
     await waitFor(() => bobHost1.mp.rooms.current[0]?.connection === 'connected')
 
     const bobModel1 = new ClientRoomModel(
@@ -558,7 +548,7 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     await waitFor(() => aliceModel.current.rooms[0]?.connection === 'hosting')
   })
 
-  it('exposes publicKeyFp on pairing, invite status & ticket quotas, agentPresets, per-channel unread counts, and message search', async () => {
+  it('exposes node publicKeyB64, invite status & ticket quotas, agentPresets, per-channel unread counts, and message search', async () => {
     const aliceHost = await spawnHostWithHttpUpgrade('Alice')
     const bobHost = await spawnHostWithHttpUpgrade('Bob')
 
@@ -588,13 +578,13 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     expect(reminted.startsWith('dshm://')).toBe(true)
     expect(aliceModel.current.latestTicketByRoom[hosted.roomId]?.maxUses).toBe(5)
 
-    // Verify Bob pairing exposes SHA-256 `publicKeyFp` to Captain
+    // Bob joins directly via reminted invite and appears in activeRoom nodes with publicKeyB64
     await bobModel.joinRoom({ inviteUri: reminted, displayName: 'Bob Peer' })
-    const alicePending = await waitFor(() => aliceModel.current.rooms[0]?.pendingPairings[0])
-    expect(alicePending.publicKeyFp).toMatch(/^[0-9a-f]{32,64}$/)
-
-    await aliceModel.decidePairing(hosted.roomId, alicePending.nodeId, true)
     await waitFor(() => bobModel.current.rooms[0]?.connection === 'connected')
+    const joinedBobNode = await waitFor(() =>
+      aliceModel.current.activeRoom?.nodes.find(n => n.displayName === 'Bob Peer'),
+    )
+    expect(joinedBobNode.publicKeyB64.length).toBeGreaterThan(20)
 
     // Bind local agent with dailyTokenLimit and verify `tokensUsedToday` defaults to 0
     const bound = await aliceModel.bindAgent({
@@ -627,5 +617,22 @@ describe('M6a Multiplexed BrowserChannel Security & ClientRoomModel Integration 
     // Selecting `#general` clears per-channel unread badge
     aliceModel.selectChannel(DEFAULT_GENERAL_CHANNEL_ID)
     expect(aliceModel.current.channelUnreadByRoom[hosted.roomId]?.[DEFAULT_GENERAL_CHANNEL_ID]).toBe(0)
+
+    // Joining a second room while Room 1 is active (and retrying a revoked ticket first) surfaces error then syncs cleanly!
+    const hosted2 = await aliceModel.hostRoom({ name: 'Second-Room', mode: 'direct' })
+    await aliceModel.revokeInvites(hosted2.roomId, false)
+    await bobModel.joinRoom({ inviteUri: hosted2.invite, displayName: 'Bob Peer' })
+    await waitFor(() => bobModel.current.lastError?.includes('INVALID_TICKET'))
+
+    // Re-mint a fresh invite for the SAME `hosted2.roomId` while Bob already has `hosted2.roomId` active -> connects & loads full state!
+    const freshInvite2 = await aliceModel.createInvite(hosted2.roomId)
+    await bobModel.joinRoom({ inviteUri: freshInvite2, displayName: 'Bob Peer' })
+    await waitFor(
+      () =>
+        bobModel.current.rooms.find(r => r.roomId === hosted2.roomId)?.connection === 'connected'
+        && bobModel.current.activeRoom?.room?.name === 'Second-Room'
+        && bobModel.current.activeRoom.actors.length >= 2,
+    )
+    expect(bobModel.current.lastError).toBeNull()
   })
 })

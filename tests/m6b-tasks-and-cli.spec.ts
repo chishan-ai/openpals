@@ -192,8 +192,6 @@ describe('M6b TaskBoard/MemberPanel/BindAgent Model Actions & Bundle CLI (T1/T2)
     await waitFor(() => alice.model.current.activeRoom?.room?.roomId === roomId)
 
     await bob.model.joinRoom({ inviteUri: invite })
-    const pairing = await waitFor(() => alice.model.current.rooms[0]?.pendingPairings[0])
-    await alice.model.decidePairing(roomId, pairing.nodeId, true)
     await waitFor(() => bob.model.current.rooms[0]?.connection === 'connected')
     await waitFor(() => (bob.model.current.activeRoom?.actors.length ?? 0) >= 2)
 

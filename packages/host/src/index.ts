@@ -136,10 +136,6 @@ export class OpenPalsHostService extends Service {
     return this.manager.revokeInvites.bind(this.manager)
   }
 
-  get decidePairing() {
-    return this.manager.decidePairing.bind(this.manager)
-  }
-
   get kickNode() {
     return this.manager.kickNode.bind(this.manager)
   }

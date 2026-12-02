@@ -168,7 +168,7 @@ describe('M3b Single-File hub-worker, DirectTransport & RoomNode Sync Engine (T2
     await expect(unsafeV6.start()).rejects.toThrow(/wildcard bind/)
   })
 
-  it('multiplexes two hosted rooms on one hub-worker port, verifies matching 6-digit SAS, syncs ephemerals & badges', async () => {
+  it('multiplexes two hosted rooms on one hub-worker port, connects directly via invite, syncs ephemerals & badges', async () => {
     const aliceDir = makeTempDir('dshm-alice-')
     const aliceId = loadOrCreateIdentity(aliceDir)
     const aliceReg = new RoomRegistryStore(aliceDir)
@@ -217,21 +217,6 @@ describe('M3b Single-File hub-worker, DirectTransport & RoomNode Sync Engine (T2
       initialInvite: inviteA,
     })
     cleanups.push(() => bobNode.close())
-
-    // Wait for both sides to enter `waiting_pairing` and verify identical 6-digit SAS code!
-    await waitFor(
-      () => bobNode.connection.current === 'waiting_pairing' && roomA.captainNode.summary.current.pendingPairings.length === 1,
-      5_000,
-      'SAS pairing pending on both Alice and Bob',
-    )
-    const alicePending = roomA.captainNode.summary.current.pendingPairings[0]!
-    expect(alicePending.nodeId).toBe(bobId.nodeId)
-    expect(alicePending.sas).toMatch(/^\d{6}$/)
-    expect(bobNode.summary.current.localSas).toBe(alicePending.sas)
-
-    // Captain Alice approves Bob's pairing
-    const decision = roomA.coordinator.decidePairing(bobId.nodeId, true)
-    expect(decision.kind).toBe('accepted')
 
     await waitFor(() => bobNode.connection.current === 'connected', 5_000, 'Bob connected')
     expect(bobNode.view.current.room?.name).toBe('支付核心组-A')
@@ -325,8 +310,6 @@ describe('M3b Single-File hub-worker, DirectTransport & RoomNode Sync Engine (T2
       initialInvite: invite,
     })
 
-    await waitFor(() => room.captainNode.summary.current.pendingPairings.length === 1, 5_000, 'pairing')
-    room.coordinator.decidePairing(bobId.nodeId, true)
     await waitFor(() => bobNode.connection.current === 'connected', 5_000, 'initial connect')
 
     // 1. Disconnect Bob; Alice sends 50 messages without pruning (`event_log` retains all 50)
@@ -435,8 +418,6 @@ describe('M3b Single-File hub-worker, DirectTransport & RoomNode Sync Engine (T2
         initialInvite: inv,
         reconnectBaseDelayMs: 60,
       })
-      await waitFor(() => room.captainNode.summary.current.pendingPairings.some(p => p.nodeId === id.nodeId), 5_000, `${name} pairing`)
-      room.coordinator.decidePairing(id.nodeId, true)
       await waitFor(() => node.connection.current === 'connected', 5_000, `${name} connected`)
       return { dir, id, reg, inv, mirror, node }
     }

@@ -329,13 +329,13 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     expect(imports.every(spec => spec?.startsWith('node:'))).toBe(true)
 
     const worker = new Worker(workerUrl)
-    const msg = await new Promise<{ t: string; port: number; sasSample: string }>((res, rej) => {
+    const msg = await new Promise<{ t: string; port: number; nodeIdSample: string }>((res, rej) => {
       worker.once('message', res)
       worker.once('error', rej)
     })
     expect(msg.t).toBe('listening')
     expect(msg.port).toBeGreaterThan(0)
-    expect(msg.sasSample).toMatch(/^\d{6}$/)
+    expect(msg.nodeIdSample).toMatch(/^node_/)
     worker.postMessage({ t: 'shutdown' })
   })
 

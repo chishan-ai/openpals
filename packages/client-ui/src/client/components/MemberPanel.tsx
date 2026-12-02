@@ -142,8 +142,7 @@ export function MemberPanel(props: {
                 whiteSpace: 'nowrap',
               }}
             >
-              {node.role === 'captain' ? shortFp : `${props.t('memberSasVerifiedPrefix')} · ${shortFp}`} ·{' '}
-              {props.t('memberMountedAgentsPrefix')} {mountedAgentCount} {props.t('memberMountedAgentsSuffix')}
+              {shortFp} · {props.t('memberMountedAgentsPrefix')} {mountedAgentCount} {props.t('memberMountedAgentsSuffix')}
             </div>
           </div>
         )

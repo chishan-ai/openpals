@@ -212,7 +212,7 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     )
   })
 
-  it('completes join handshake with PairingPending + ping/pong + identical 6-digit SAS and streams 1,000 bidirectional frames', async () => {
+  it('completes join handshake with ping/pong + early-queued catchup burst and streams 1,000 bidirectional frames', async () => {
     const captain = generateNodeIdentity()
     const member = generateNodeIdentity()
     const roomId = createRoomId()
@@ -227,7 +227,6 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     }
 
     const { clientDuplex, hostDuplex } = createInMemoryDuplexPair()
-    let memberObservedPairingSas: string | undefined
     const hostPongs: number[] = []
 
     const clientTask = clientHandshake(clientDuplex, {
@@ -238,9 +237,6 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
       expectedCaptainFingerprint: captainFp,
       identity: member,
       displayName: 'Bob',
-      onPairingPending: ({ sas }) => {
-        memberObservedPairingSas = sas
-      },
     })
 
     const hostSide = await hostHandshake(hostDuplex, id => (id === roomId ? roomSec : undefined))
@@ -249,22 +245,19 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     expect(hostSide.req.nodeId).toBe(member.nodeId)
     expect(hostSide.req.displayName).toBe('Bob')
     expect(hostSide.req.ticketId).toBe('tk_valid_01')
-    expect(hostSide.sas).toMatch(/^\d{6}$/)
 
-    // Simulate `PairingPending` + encrypted heartbeat while captain visually checks the 6-digit SAS!
+    // Encrypted heartbeat keepalive works while awaiting `auth.accepted`
     const offPong = hostSide.channel.onFrame((f) => {
       if (typeof f === 'object' && f !== null && (f as { kind?: unknown }).kind === 'pong') {
         hostPongs.push((f as { ts: number }).ts)
       }
     })
-    hostSide.channel.send({ kind: 'auth.pairing', expiresInSec: 180 })
     hostSide.channel.send({ kind: 'ping', ts: 12345 })
     await new Promise(r => setTimeout(r, 15))
-    expect(memberObservedPairingSas).toBe(hostSide.sas)
     expect(hostPongs).toEqual([12345])
     offPong()
 
-    // Approve pairing AND immediately send a 200-frame post-auth catchup burst BEFORE client attaches `onFrame`!
+    // Accept join AND immediately send a 200-frame post-auth catchup burst BEFORE client attaches `onFrame`!
     const memberActor = makeSampleActor(member.nodeId, 'Bob')
     hostSide.channel.send({
       kind: 'auth.accepted',
@@ -278,7 +271,6 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     }
 
     const clientSide = await clientTask
-    expect(clientSide.sas).toBe(hostSide.sas)
     expect(clientSide.accepted.relayDoorToken).toBe(doorToken)
     expect(clientSide.captainPublicKeyRaw).toEqual(captain.publicKeyRaw)
 
@@ -330,7 +322,6 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
 
     const hostSide = await hostHandshake(hostDuplex, id => (id === roomId ? roomSec : undefined))
     expect(hostSide.req.mode).toBe('resume')
-    expect(hostSide.sas).toBeUndefined()
 
     hostSide.channel.send({
       kind: 'auth.accepted',
@@ -341,7 +332,6 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
     })
 
     const clientSide = await clientTask
-    expect(clientSide.sas).toBeUndefined()
     expect(clientSide.accepted.relayDoorToken).toBe('door_resumed')
   })
 
@@ -505,7 +495,7 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
       await expect(cPromise).rejects.toBeInstanceOf(ProtocolHandshakeError)
     }
 
-    // 7. Explicit `auth.rejected` (`PAIRING_DENIED`) surfaces exact code to client
+    // 7. Explicit `auth.rejected` (`INVALID_TICKET`) surfaces exact code to client
     {
       const { clientDuplex, hostDuplex } = createInMemoryDuplexPair()
       const cPromise = clientHandshake(clientDuplex, {
@@ -518,8 +508,8 @@ describe('M1 Protocol: Node Identity, SessionCipherPair, and E2EE Handshake', ()
         displayName: 'Bob',
       })
       const hostSide = await hostHandshake(hostDuplex, () => roomSec)
-      hostSide.channel.send({ kind: 'auth.rejected', code: 'PAIRING_DENIED', message: 'SAS mismatch' })
-      await expect(cPromise).rejects.toMatchObject({ code: 'PAIRING_DENIED' })
+      hostSide.channel.send({ kind: 'auth.rejected', code: 'INVALID_TICKET', message: 'Ticket expired' })
+      await expect(cPromise).rejects.toMatchObject({ code: 'INVALID_TICKET' })
     }
 
     // 8. Half-open connection timeout on both Host and Client

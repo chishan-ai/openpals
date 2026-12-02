@@ -1,12 +1,5 @@
-import {
-  base64UrlToBytes,
-  type AuthDecision,
-  type NodeId,
-  type PendingPairingView,
-  type RoomId,
-} from 'openpals-protocol'
-import { computePublicKeyFingerprint, type HostedRoomSecurity } from 'openpals-protocol/node'
-import { PAIRING_TTL_MS } from '../hub/auth.js'
+import type { NodeId, RoomId } from 'openpals-protocol'
+import type { HostedRoomSecurity } from 'openpals-protocol/node'
 import type { RoomHub } from '../hub/room-hub.js'
 import type { HubWorkerSupervisor, RoomWorkerHandler } from '../hub-worker/supervisor.js'
 import type { WorkerToMain } from '../hub-worker/worker-entry.js'
@@ -17,15 +10,6 @@ interface ConnSyncState {
   readonly connKey: string
   readonly nodeId: NodeId
   phase: 'authenticated' | 'live'
-}
-
-interface PendingPairingConn {
-  readonly connKey: string
-  readonly nodeId: NodeId
-  readonly displayName: string
-  readonly sas: string
-  readonly expiresAt: number
-  readonly publicKeyFp?: string
 }
 
 /**
@@ -39,8 +23,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
   readonly roomId: RoomId
   private readonly conns = new Map<string, ConnSyncState>()
   private readonly liveConns = new Map<string, NodeId>()
-  private readonly pendingPairings = new Map<NodeId, PendingPairingConn>()
-  private readonly pairingListeners = new Set<(list: PendingPairingView[]) => void>()
   private readonly offHubCommitted: () => void
   private closed = false
 
@@ -48,7 +30,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
     private readonly hub: RoomHub,
     private readonly supervisor: HubWorkerSupervisor,
     security: HostedRoomSecurity,
-    private readonly now: () => number = () => Date.now(),
   ) {
     this.roomId = hub.roomMeta.roomId
     if (security.roomId !== this.roomId) {
@@ -87,54 +68,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
     this.supervisor.registerRoom(security, this)
   }
 
-  listPendingPairings(): PendingPairingView[] {
-    const nowMs = this.now()
-    let changed = false
-    for (const [nodeId, entry] of this.pendingPairings) {
-      if (entry.expiresAt <= nowMs) {
-        this.pendingPairings.delete(nodeId)
-        changed = true
-      }
-    }
-    if (changed) {
-      this.emitPendingPairings()
-    }
-    return [...this.pendingPairings.values()].map(p => ({
-      nodeId: p.nodeId,
-      displayName: p.displayName,
-      sas: p.sas,
-      expiresAt: p.expiresAt,
-      ...(p.publicKeyFp === undefined ? {} : { publicKeyFp: p.publicKeyFp }),
-    }))
-  }
-
-  onPendingPairingsChanged(listener: (list: PendingPairingView[]) => void): () => void {
-    this.pairingListeners.add(listener)
-    return () => {
-      this.pairingListeners.delete(listener)
-    }
-  }
-
-  decidePairing(nodeId: NodeId, approve: boolean): AuthDecision {
-    const pending = this.pendingPairings.get(nodeId)
-    if (pending) {
-      this.pendingPairings.delete(nodeId)
-      this.emitPendingPairings()
-    }
-    const decision = this.hub.decidePairing(nodeId, approve)
-    if (pending) {
-      if (decision.kind === 'accepted') {
-        this.conns.set(pending.connKey, {
-          connKey: pending.connKey,
-          nodeId,
-          phase: 'authenticated',
-        })
-      }
-      this.supervisor.sendAuthResult(pending.connKey, decision)
-    }
-    return decision
-  }
-
   /**
    * Kick `nodeId`: detach and close all of `nodeId`'s sockets FIRST so the kicked peer NEVER
    * receives the rotated `relayDoorToken` broadcast emitted by `hub.kickNode`!
@@ -142,13 +75,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
   kickNode(nodeId: NodeId): { ok: boolean; newRelayDoorToken: string } {
     if (nodeId === this.hub.roomMeta.captainNodeId) {
       return { ok: false, newRelayDoorToken: this.hub.relayDoorToken }
-    }
-
-    const pending = this.pendingPairings.get(nodeId)
-    if (pending) {
-      this.pendingPairings.delete(nodeId)
-      this.emitPendingPairings()
-      this.supervisor.kickConnection(pending.connKey, 'node_kicked')
     }
 
     const targetKeys: string[] = []
@@ -183,35 +109,7 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
         nodeId: msg.req.nodeId,
         phase: 'authenticated',
       })
-      this.supervisor.sendAuthResult(msg.connKey, decision)
-      return
     }
-
-    if (decision.kind === 'pairing') {
-      const prev = this.pendingPairings.get(msg.req.nodeId)
-      if (prev) {
-        this.pendingPairings.delete(msg.req.nodeId)
-        this.supervisor.kickConnection(prev.connKey, 'superseded_pairing_request')
-      }
-      let publicKeyFp: string | undefined
-      try {
-        publicKeyFp = computePublicKeyFingerprint(base64UrlToBytes(msg.req.publicKeyB64))
-      } catch {
-        publicKeyFp = undefined
-      }
-      this.pendingPairings.set(msg.req.nodeId, {
-        connKey: msg.connKey,
-        nodeId: msg.req.nodeId,
-        displayName: msg.req.displayName,
-        sas: msg.sas ?? '000000',
-        expiresAt: this.now() + PAIRING_TTL_MS,
-        ...(publicKeyFp === undefined ? {} : { publicKeyFp }),
-      })
-      this.supervisor.sendAuthResult(msg.connKey, decision)
-      this.emitPendingPairings()
-      return
-    }
-
     this.supervisor.sendAuthResult(msg.connKey, decision)
   }
 
@@ -255,13 +153,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
 
   onClosed(msg: Extract<WorkerToMain, { t: 'closed' }>): void {
     if (this.closed) return
-    for (const [nodeId, p] of this.pendingPairings) {
-      if (p.connKey === msg.connKey) {
-        this.pendingPairings.delete(nodeId)
-        this.emitPendingPairings()
-      }
-    }
-
     const state = this.conns.get(msg.connKey)
     if (!state) return
     this.conns.delete(msg.connKey)
@@ -288,8 +179,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
     this.supervisor.unregisterRoom(this.roomId)
     this.conns.clear()
     this.liveConns.clear()
-    this.pendingPairings.clear()
-    this.pairingListeners.clear()
   }
 
   /**
@@ -360,18 +249,6 @@ export class HubSyncCoordinator implements RoomWorkerHandler {
     // Re-deliver all unacknowledged wakes belonging to this member node (L1 §5.1 & §7.6)
     for (const wake of this.hub.openWakesFor(state.nodeId)) {
       this.supervisor.sendFrame(connTarget, { kind: 'wake', wake })
-    }
-  }
-
-  private emitPendingPairings(): void {
-    const snapshot = [...this.pendingPairings.values()].map(p => ({
-      nodeId: p.nodeId,
-      displayName: p.displayName,
-      sas: p.sas,
-      expiresAt: p.expiresAt,
-    }))
-    for (const listener of [...this.pairingListeners]) {
-      listener(snapshot)
     }
   }
 }
