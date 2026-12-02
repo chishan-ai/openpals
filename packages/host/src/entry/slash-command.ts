@@ -1,11 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { redactInviteSecret } from 'openpals-protocol'
+import { DEFAULT_PUBLIC_RELAY_URL, redactInviteSecret } from 'openpals-protocol'
 import { registerSlashCommand } from '../compat.js'
 import type { RoomManager } from '../node/room-manager.js'
 
 /**
  * Mount `/room` slash command with mandatory `recordInput: false` (L1 §1.3, L2 §2.11):
- * `/room host <name> | join <invite> | invite [room] | open`
+ * `/room host [--relay [url] | --tunnel] <name> | join <invite> | invite [room] | open`
  */
 export function mountRoomSlashCommand(
   ctx: Context,
@@ -15,7 +15,7 @@ export function mountRoomSlashCommand(
   return registerSlashCommand(ctx, {
     name: 'room',
     description: 'Manage OpenPals collaboration rooms',
-    input: { hint: 'host [--tunnel] <name> | join <invite> | invite [room] | open' },
+    input: { hint: 'host [--relay [url] | --tunnel] <name> | join <invite> | invite [room] | open' },
     handler: async ({ rawInput }) => {
       const trimmed = rawInput.trim()
       onCommandRecorded?.(redactInviteSecret(trimmed.split('#')[0] ?? trimmed))
@@ -32,17 +32,27 @@ export function mountRoomSlashCommand(
         if (trimmed === 'host' || trimmed.startsWith('host ')) {
           let rest = trimmed.slice('host'.length).trim()
           let forceTunnel = false
+          let explicitRelay: string | undefined
           if (rest === '--tunnel' || rest.startsWith('--tunnel ')) {
             forceTunnel = true
             rest = rest.slice('--tunnel'.length).trim()
+          } else if (rest === '--relay' || rest.startsWith('--relay ')) {
+            rest = rest.slice('--relay'.length).trim()
+            const firstToken = rest.split(/\s+/)[0] ?? ''
+            if (firstToken.startsWith('ws://') || firstToken.startsWith('wss://')) {
+              explicitRelay = firstToken
+              rest = rest.slice(firstToken.length).trim()
+            } else {
+              explicitRelay = manager.defaultRelayUrl ?? DEFAULT_PUBLIC_RELAY_URL
+            }
           }
           const roomName = rest || 'Team Room'
-          const defaultRelay = forceTunnel ? undefined : manager.defaultRelayUrl
-          const mode = forceTunnel ? 'tunnel' : defaultRelay ? 'relay' : 'direct'
+          const resolvedRelay = forceTunnel ? undefined : (explicitRelay ?? manager.defaultRelayUrl)
+          const mode = forceTunnel ? 'tunnel' : resolvedRelay ? 'relay' : 'direct'
           const { roomId, invite } = await manager.hostRoom({
             name: roomName,
             mode,
-            ...(defaultRelay ? { relayUrl: defaultRelay } : {}),
+            ...(resolvedRelay ? { relayUrl: resolvedRelay } : {}),
           })
           return {
             kind: 'success',

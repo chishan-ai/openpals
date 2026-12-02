@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Input, Modal, SegmentedTabs, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
-import type {
-  AgentPresetOption,
-  Handle,
-  InviteMode,
-  InviteStatusView,
-  InviteTicketSummary,
-  LocalRoomSummary,
-  LocalWorkspaceSummary,
-  RoomId,
+import {
+  DEFAULT_PUBLIC_RELAY_URL,
+  type AgentPresetOption,
+  type Handle,
+  type InviteMode,
+  type InviteStatusView,
+  type InviteTicketSummary,
+  type LocalRoomSummary,
+  type LocalWorkspaceSummary,
+  type RoomId,
 } from 'openpals-protocol'
 import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
@@ -164,7 +165,7 @@ function HostRoomDialog(props: {
 }) {
   const [name, setName] = useState(props.initialName ?? '')
   const [mode, setMode] = useState<InviteMode>(props.initialMode ?? 'direct')
-  const [relayUrl, setRelayUrl] = useState('')
+  const [relayUrl, setRelayUrl] = useState(DEFAULT_PUBLIC_RELAY_URL)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

@@ -43,6 +43,12 @@ export interface BlindRelayOptions {
   readonly perSocketFramesBurst?: number
   readonly perSocketBytesPerSec?: number
   readonly perSocketBytesBurst?: number
+  /**
+   * Trust `X-Forwarded-For` / `X-Real-IP` headers when connections arrive from a loopback or
+   * RFC1918/Docker private reverse proxy (e.g. Caddy / Nginx). Uses the rightmost XFF hop so
+   * clients cannot spoof rate-limit buckets.
+   */
+  readonly trustProxy?: boolean
   /** Optional test-only packet observer for verifying E2EE blindness in test suites. */
   readonly onObservedFrame?: (frame: ObservedRelayFrame) => void
 }
@@ -130,6 +136,23 @@ function rawDataToBuffer(raw: WebSocket.RawData): Buffer {
   return Buffer.from(raw as Uint8Array)
 }
 
+function normalizeIp(ip: string): string {
+  const trimmed = ip.trim()
+  return trimmed.toLowerCase().startsWith('::ffff:') ? trimmed.slice('::ffff:'.length) : trimmed
+}
+
+function isTrustedProxyAddress(rawIp: string): boolean {
+  const ip = normalizeIp(rawIp).toLowerCase()
+  if (ip === '::1' || ip.startsWith('127.')) return true
+  if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true
+  if (ip.startsWith('172.')) {
+    const secondOctet = Number(ip.split('.')[1])
+    if (Number.isInteger(secondOctet) && secondOctet >= 16 && secondOctet <= 31) return true
+  }
+  if (ip.includes(':') && (ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:'))) return true
+  return false
+}
+
 /**
  * Stateless E2EE blind ciphertext relay server (`openpals-relay`, L1 §4.3):
  * - Zero disk persistence, zero inspection or logging of tokens or inner payloads.
@@ -150,6 +173,7 @@ export class BlindRelayServer {
   private readonly perSocketFramesBurst: number
   private readonly perSocketBytesPerSec: number
   private readonly perSocketBytesBurst: number
+  private readonly trustProxy: boolean
   private readonly onObservedFrame?: (frame: ObservedRelayFrame) => void
 
   private readonly rooms = new Map<string, RoomRecord>()
@@ -176,6 +200,7 @@ export class BlindRelayServer {
     this.perSocketFramesBurst = opts.perSocketFramesBurst ?? 400
     this.perSocketBytesPerSec = opts.perSocketBytesPerSec ?? 16 * 1024 * 1024
     this.perSocketBytesBurst = opts.perSocketBytesBurst ?? 32 * 1024 * 1024
+    this.trustProxy = opts.trustProxy ?? false
     this.onObservedFrame = opts.onObservedFrame
   }
 
@@ -243,7 +268,7 @@ export class BlindRelayServer {
         this.rejectUpgrade(socket, '503 Service Unavailable', 'shutting down')
         return
       }
-      const ip = req.socket.remoteAddress ?? 'unknown'
+      const ip = this.resolveClientIp(req)
       if (!this.allowIpUpgrade(ip)) {
         this.rejectUpgrade(socket, '429 Too Many Requests', 'rate limited')
         return
@@ -754,6 +779,27 @@ export class BlindRelayServer {
     return false
   }
 
+  private resolveClientIp(req: IncomingMessage): string {
+    const remote = req.socket.remoteAddress ?? 'unknown'
+    if (!this.trustProxy || !isTrustedProxyAddress(remote)) {
+      return normalizeIp(remote)
+    }
+    const xffHeader = req.headers['x-forwarded-for']
+    const rawXff = Array.isArray(xffHeader) ? xffHeader.join(',') : xffHeader
+    if (rawXff) {
+      const hops = rawXff.split(',').map(part => part.trim()).filter(Boolean)
+      const rightmost = hops[hops.length - 1]
+      if (rightmost) {
+        return normalizeIp(rightmost)
+      }
+    }
+    const xRealIp = req.headers['x-real-ip']
+    if (typeof xRealIp === 'string' && xRealIp.trim()) {
+      return normalizeIp(xRealIp)
+    }
+    return normalizeIp(remote)
+  }
+
   private allowIpUpgrade(ip: string): boolean {
     const now = Date.now()
     if (this.ipBuckets.size > 4_096) {
@@ -808,7 +854,14 @@ export interface RelayCliConfig {
   readonly port: number
   readonly maxRooms: number
   readonly maxPeersPerRoom: number
+  readonly trustProxy: boolean
   readonly help: boolean
+}
+
+function parseBoolEnv(raw: string | undefined): boolean {
+  if (!raw) return false
+  const normalized = raw.trim().toLowerCase()
+  return normalized === '1' || normalized === 'true' || normalized === 'yes'
 }
 
 export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
@@ -816,6 +869,7 @@ export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
   let port = Number(process.env['RELAY_PORT'] ?? '8787')
   let maxRooms = Number(process.env['RELAY_MAX_ROOMS'] ?? '1024')
   let maxPeersPerRoom = Number(process.env['RELAY_MAX_PEERS'] ?? '64')
+  let trustProxy = parseBoolEnv(process.env['RELAY_TRUST_PROXY'])
   let help = false
 
   for (let i = 0; i < argv.length; i++) {
@@ -838,6 +892,10 @@ export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
       const next = argv[++i]
       if (!next) throw new Error('Missing value for --max-peers-per-room')
       maxPeersPerRoom = Number(next)
+    } else if (arg === '--trust-proxy') {
+      trustProxy = true
+    } else if (arg === '--no-trust-proxy') {
+      trustProxy = false
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`)
     }
@@ -853,5 +911,5 @@ export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
     throw new Error(`Invalid --max-peers-per-room value: ${maxPeersPerRoom}`)
   }
 
-  return { host, port, maxRooms, maxPeersPerRoom, help }
+  return { host, port, maxRooms, maxPeersPerRoom, trustProxy, help }
 }

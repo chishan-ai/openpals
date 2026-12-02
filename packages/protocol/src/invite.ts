@@ -1,6 +1,9 @@
 import { RoomIdSchema, type RoomId } from './ids.js'
 import { InviteModeSchema, type InviteMode } from './views.js'
 
+/** Official managed stateless E2EE blind relay URL (users may override with any self-hosted `openpals-relay`). */
+export const DEFAULT_PUBLIC_RELAY_URL = 'wss://relay.openpals.dev'
+
 const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const BASE64URL_LOOKUP = new Int16Array(128).fill(-1)
 for (let i = 0; i < BASE64URL_ALPHABET.length; i++) {

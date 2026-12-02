@@ -10,6 +10,7 @@ Options:
   --host <address>               Host interface to bind (default: 127.0.0.1, or RELAY_HOST)
   --max-rooms <count>            Maximum concurrent hosted rooms (default: 1024)
   --max-peers-per-room <count>   Maximum member connections per room (default: 64)
+  --trust-proxy                  Trust X-Forwarded-For / X-Real-IP from private reverse proxies (or RELAY_TRUST_PROXY=true)
   -h, --help                     Show this help message
 `
 
@@ -25,9 +26,10 @@ async function main() {
     port: cfg.port,
     maxRooms: cfg.maxRooms,
     maxPeersPerRoom: cfg.maxPeersPerRoom,
+    trustProxy: cfg.trustProxy,
   })
   process.stdout.write(
-    `[openpals-relay] listening on ${server.url} (maxRooms=${cfg.maxRooms}, maxPeersPerRoom=${cfg.maxPeersPerRoom})\n`,
+    `[openpals-relay] listening on ${server.url} (maxRooms=${cfg.maxRooms}, maxPeersPerRoom=${cfg.maxPeersPerRoom}, trustProxy=${cfg.trustProxy})\n`,
   )
 
   let shuttingDown = false

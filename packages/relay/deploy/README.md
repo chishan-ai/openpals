@@ -1,0 +1,49 @@
+# Deploying `openpals-relay` (`wss://relay.openpals.dev`)
+
+Stateless, zero-disk E2EE blind ciphertext relay for OpenPals.
+
+## 1. DNS Setup (Spaceship)
+
+In your Spaceship DNS panel for `openpals.dev`:
+
+- Add an `A` record: `relay` -> `<your-server-ip>` (TTL: `300` or Auto).
+- Keep DNS direct (do **not** enable Cloudflare orange-cloud proxy) so mainland China & global clients connect directly over low-latency WebSocket without intermediate WS drops.
+- Keep `openpals.dev` / `www.openpals.dev` free for your website/docs.
+
+## 2. Start `openpals-relay` Container
+
+On the Hong Kong server (e.g., `/opt/openpals-relay`):
+
+1. Find the Docker network attached to your existing Caddy container:
+   ```bash
+   docker inspect <caddy-container-name> --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+   ```
+2. Build and start the relay container (uses port `8788` internally to avoid conflicting with services on `8787`, with `256 MiB` memory limit, `0.5` CPU cap, and read-only rootfs):
+   ```bash
+   CADDY_NETWORK=<caddy-network-name> \
+     docker compose -f packages/relay/deploy/compose.prod.yaml up -d --build
+   ```
+3. Verify local health:
+   ```bash
+   curl -s http://127.0.0.1:8788/healthz
+   # Expected: {"ok":true,"activeRooms":0,"totalPeers":0}
+   ```
+
+## 3. Wire Caddy TLS Reverse Proxy
+
+1. Append [`Caddyfile.snippet`](./Caddyfile.snippet) to your existing Caddyfile (e.g. `/opt/family-holder/deploy/Caddyfile`).
+2. Reload Caddy:
+   ```bash
+   docker exec <caddy-container-name> caddy reload --config /etc/caddy/Caddyfile
+   ```
+3. Verify public HTTPS / WSS readiness:
+   ```bash
+   curl -s https://relay.openpals.dev/healthz
+   # Expected: {"ok":true,"activeRooms":0,"totalPeers":0}
+   ```
+
+## 4. Security & Rate-Limiting Notes
+
+- `RELAY_TRUST_PROXY=true` (`--trust-proxy`) is enabled in `compose.prod.yaml` so `openpals-relay` reads the **rightmost** `X-Forwarded-For` hop from Caddy (private/loopback reverse proxy only), isolating per-client-IP connection rate limits and preventing `X-Forwarded-For` spoofing.
+- The relay never sees `#psk`, plaintext messages, or room state and writes nothing to disk (`read_only: true`).
+- To migrate to a dedicated server later, deploy the same container on the new host and update the `relay.openpals.dev` DNS `A` record—no client update required.

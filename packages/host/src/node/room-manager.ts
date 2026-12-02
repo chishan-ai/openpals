@@ -8,6 +8,7 @@ import {
   type SessionId,
 } from '../compat.js'
 import {
+  DEFAULT_PUBLIC_RELAY_URL,
   createRoomId,
   formatInviteUri,
   parseInviteUri,
@@ -292,7 +293,7 @@ export class RoomManager {
       ? resolveInviteWebSocketUrl({ authority: existingEntry.authority, tls: existingEntry.tls })
       : undefined
     const relayUrl = req.mode === 'relay'
-      ? (req.relayUrl?.trim() || this.defaultRelayUrl || fallbackRelayUrl)
+      ? (req.relayUrl?.trim() || this.defaultRelayUrl || fallbackRelayUrl || DEFAULT_PUBLIC_RELAY_URL)
       : undefined
     if (req.mode === 'relay' && !relayUrl) {
       throw new Error('Hosting a relay room requires a relayUrl')

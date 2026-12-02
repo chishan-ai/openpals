@@ -392,7 +392,47 @@ describe('M5a openpals-relay Stateless E2EE Blind Relay Server (T1/T2)', () => {
       port: 9099,
       maxRooms: 128,
       maxPeersPerRoom: 64,
+      trustProxy: false,
       help: false,
     })
+    expect(parseRelayCliArgs(['--trust-proxy', '--port', '8788'])).toEqual({
+      host: '127.0.0.1',
+      port: 8788,
+      maxRooms: 1024,
+      maxPeersPerRoom: 64,
+      trustProxy: true,
+      help: false,
+    })
+  })
+
+  it('isolates per-IP upgrade rate-limit buckets using rightmost X-Forwarded-For when trustProxy is enabled', async () => {
+    const relay = await spawnRelay({
+      trustProxy: true,
+      perIpConnPerSec: 1,
+      perIpConnBurst: 1,
+    })
+
+    const tryUpgrade = (headers: Record<string, string>) =>
+      new Promise<'open' | number>((resolve) => {
+        const ws = new WebSocket(relay.url, { headers })
+        ws.once('open', () => {
+          ws.close()
+          resolve('open')
+        })
+        ws.once('unexpected-response', (_req, res) => {
+          res.resume()
+          resolve(res.statusCode ?? 0)
+        })
+        ws.once('error', () => {
+          // Handled via unexpected-response when HTTP 429 is returned
+        })
+      })
+
+    // Client A exhausts its burst=1 bucket; even with a spoofed leftmost XFF entry, rightmost IP matches Client A
+    expect(await tryUpgrade({ 'X-Forwarded-For': '198.51.100.10' })).toBe('open')
+    expect(await tryUpgrade({ 'X-Forwarded-For': '203.0.113.99, 198.51.100.10' })).toBe(429)
+
+    // Client B behind the same loopback proxy gets its own independent bucket
+    expect(await tryUpgrade({ 'X-Forwarded-For': '198.51.100.20' })).toBe('open')
   })
 })

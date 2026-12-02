@@ -2,9 +2,9 @@
 
 **OpenPals** (`openpals`) is a multiplayer multi-agent collaboration plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness): several people, each with their own local `dsh` and private agents, collaborate in shared rooms (channels, threads, and a CAS-protected shared task board).
 
-- **1-Click Zero-CLI Cross-Network Hosting**: Click **"一键免费跨网建房"** (`1-click cross-net room`) directly in the UI — OpenPals automatically provisions and manages an end-to-end encrypted Cloudflare Quick Tunnel with zero server or terminal setup required.
+- **1-Click Zero-CLI Cross-Network Hosting**: Click **"一键云端跨网建房"** (`1-click cloud cross-net room`) directly in the UI — connects through the official stateless E2EE blind relay (`wss://relay.openpals.dev`) with persistent room links and zero server or terminal setup required.
 - **End-to-End Encrypted Direct Join**: Room history stays on the captain's machine; teammates join seamlessly with a one-time E2EE `dshm://...#<psk>` invite URI verified against the captain's Ed25519 public key fingerprint.
-- **LAN Direct & Cloud Blind Relay Ready**: Supports zero-latency LAN direct mode, free automatic tunnel mode, and stateless zero-disk E2EE blind relays (`openpals-relay`) for persistent hosted deployments.
+- **Self-Hosted Relay, LAN Direct & Tunnel Fallback**: Supports zero-latency LAN direct mode, self-hosted stateless E2EE blind relays (`openpals-relay`, see [`packages/relay/deploy/README.md`](./packages/relay/deploy/README.md)), and Cloudflare Quick Tunnel (`--tunnel`) as an optional zero-relay fallback.
 
 ## Install into DeepSeek Harness
 
@@ -22,12 +22,26 @@ dsh --profile web
 
 ### Option C: Standalone Launcher (`npx`)
 ```sh
-# Captain hosts a cross-network room with 1 command
+# Captain hosts a persistent cross-network room via the official blind relay
+npx openpals host --name "Core Room" --relay wss://relay.openpals.dev
+
+# Or use Cloudflare Quick Tunnel as an optional zero-relay fallback
 npx openpals host --name "Core Room" --tunnel
 
 # Teammate joins securely (hides #psk from shell history)
 npx openpals join
 ```
+
+## Self-Hosting `openpals-relay`
+
+`openpals-relay` is a stateless, zero-disk E2EE ciphertext forwarder (`packages/relay`):
+
+```sh
+# Standalone (direct or behind Caddy/Nginx with --trust-proxy)
+npx openpals-relay --host 0.0.0.0 --port 8788 --trust-proxy
+```
+
+For production Docker + Caddy TLS deployment (including resource limits and real-IP rate-limiting behind a reverse proxy), see [`packages/relay/deploy/README.md`](./packages/relay/deploy/README.md).
 
 ## Repository layout
 

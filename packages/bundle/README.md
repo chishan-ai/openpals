@@ -16,7 +16,10 @@ dsh --profile web
 
 ### Quick CLI Launch
 ```sh
-# Host a room across networks (free zero-config E2EE tunnel)
+# Host a persistent cross-network room via the official E2EE blind relay
+npx openpals host --name "Team Room" --relay wss://relay.openpals.dev
+
+# Or host via Cloudflare Quick Tunnel (optional zero-relay fallback)
 npx openpals host --name "Team Room" --tunnel
 
 # Join a room securely

@@ -1,0 +1,18 @@
+# Append this site block to your existing Caddyfile (e.g. /opt/family-holder/deploy/Caddyfile)
+# and reload Caddy (`docker exec <caddy-container> caddy reload --config /etc/caddy/Caddyfile`).
+#
+# Caddy v2 automatically issues & renews Let's Encrypt TLS certificates, upgrades WebSockets,
+# and forwards client IP in X-Forwarded-For (consumed by `RELAY_TRUST_PROXY=true`).
+# Do NOT enable gzip/zstd encoding here: relay frames are already E2EE binary ciphertext.
+
+relay.openpals.dev {
+  header {
+    X-Content-Type-Options "nosniff"
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    -Server
+  }
+
+  reverse_proxy openpals-relay:8788 {
+    flush_interval -1
+  }
+}

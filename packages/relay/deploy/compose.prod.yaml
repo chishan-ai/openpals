@@ -1,0 +1,35 @@
+# Production Docker Compose for `openpals-relay` behind an existing Caddy gateway.
+# Designed to co-host safely alongside existing services (e.g. songta-pro on :8787)
+# with strict resource limits, read-only rootfs, and loopback-only host binding.
+#
+# Usage (from repository root or /opt/openpals-relay):
+#   CADDY_NETWORK=family-holder_default docker compose -f packages/relay/deploy/compose.prod.yaml up -d --build
+
+services:
+  openpals-relay:
+    container_name: openpals-relay
+    build:
+      context: ../../..
+      dockerfile: packages/relay/Dockerfile
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    cpus: 0.5
+    environment:
+      RELAY_HOST: "0.0.0.0"
+      RELAY_PORT: "${RELAY_PORT:-8788}"
+      RELAY_MAX_ROOMS: "${RELAY_MAX_ROOMS:-512}"
+      RELAY_MAX_PEERS: "${RELAY_MAX_PEERS:-64}"
+      RELAY_TRUST_PROXY: "true"
+    ports:
+      # Loopback-only for local health checks; external traffic enters via Caddy TLS on 443.
+      - "127.0.0.1:${RELAY_PORT:-8788}:${RELAY_PORT:-8788}"
+    networks:
+      - caddy_edge
+
+networks:
+  caddy_edge:
+    external: true
+    name: "${CADDY_NETWORK:-family-holder_default}"

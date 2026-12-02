@@ -11,6 +11,12 @@
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 
+## Operations & Deployment
+
+| Document | Content |
+| :--- | :--- |
+| [`openpals-relay` deployment guide](../packages/relay/deploy/README.md) | Production deployment for `wss://relay.openpals.dev` (Spaceship DNS, Docker Compose with resource isolation, Caddy TLS, `--trust-proxy` real-IP rate limiting) |
+
 ## Research
 
 | Document | Content |
