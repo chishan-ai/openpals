@@ -164,6 +164,8 @@ export class AgentBridge {
   private readonly buckets = new Map<string, CoalesceBucket>()
   private readonly deliveryQueues = new Map<string, Promise<void>>()
   private readonly activeInstalledDisposers = new Map<string, () => void>()
+  private readonly activeInstalledAgents = new Map<string, Agent>()
+  private readonly installingCapabilities = new Map<string, Promise<void>>()
   private readonly turnContextReaders = new Map<string, () => ClaimedTurnContext>()
 
   private readonly pendingApprovals = new Map<string, PendingApprovalEntry>()
@@ -189,7 +191,7 @@ export class AgentBridge {
     this.onApprovalResolved = opts.onApprovalResolved
     this.hasApprovalListener = opts.hasApprovalListener
 
-    this.offAgentCreated = onRoomAgentCreated(this.ctx, agent => this.installCapabilitiesOnAgent(agent))
+    this.offAgentCreated = onRoomAgentCreated(this.ctx, agent => this.ensureCapabilitiesInstalled(agent, true))
     this.offTeamInject = disableLocalTeamOnBoundAgents(
       this.ctx,
       sessionId => this.resolveBindingBySessionId(sessionId) !== undefined,
@@ -226,6 +228,12 @@ export class AgentBridge {
     })
     this.onBindingsChanged?.()
     this.onExecutionsChanged?.()
+    const liveAgent = this.getLiveAgent(binding.sessionId)
+    if (liveAgent) {
+      void this.ensureCapabilitiesInstalled(liveAgent).catch((err) => {
+        this.ctx.logger?.warn?.(`openpals: failed attaching capabilities on registerBinding: ${String(err)}`)
+      })
+    }
     return binding
   }
 
@@ -236,6 +244,7 @@ export class AgentBridge {
     const removedRuns = this.executions.removeAllForActor(roomId, actorId)
     const sessionIds = new Set<string>([removed.sessionId, ...removedRuns.map(r => r.sessionId)])
     for (const sid of sessionIds) {
+      this.activeInstalledAgents.delete(sid)
       const disposer = this.activeInstalledDisposers.get(sid)
       if (disposer) {
         this.activeInstalledDisposers.delete(sid)
@@ -261,6 +270,7 @@ export class AgentBridge {
       this.clearBucketsForActor(item.roomId, item.actorId)
     }
     for (const sid of sessionIds) {
+      this.activeInstalledAgents.delete(sid)
       const disposer = this.activeInstalledDisposers.get(sid)
       if (disposer) {
         this.activeInstalledDisposers.delete(sid)
@@ -340,6 +350,7 @@ export class AgentBridge {
     const prev = this.executions.get(runId)
     if (!prev) return undefined
     this.stopTurn(runId)
+    this.activeInstalledAgents.delete(prev.sessionId)
     const prevDisposer = this.activeInstalledDisposers.get(prev.sessionId)
     if (prevDisposer) {
       this.activeInstalledDisposers.delete(prev.sessionId)
@@ -418,14 +429,43 @@ export class AgentBridge {
     const run = this.executions.get(lobbyRunId)
     const sessionId = brandSessionId(run?.sessionId ?? persisted.sessionId)
     const cwd = run?.cwd ?? persisted.workspacePath
-    await ensureRoomSession(this.ctx, {
+    const { agent } = await ensureRoomSession(this.ctx, {
       sessionId,
       workspacePath: cwd,
       handle: persisted.handle,
       agentPreset: persisted.agentPreset,
       readOnly: run?.readOnly,
     })
+    await this.ensureCapabilitiesInstalled(agent)
     return { sessionId }
+  }
+
+  /**
+   * Re-attach room tools, prompts, and guards to any bound agent sessions that are already live
+   * in `ctx.agents` (e.g. after a plugin hot-reload/upgrade where `agent/created` will not re-fire).
+   */
+  async reattachLiveAgents(roomId?: RoomId): Promise<void> {
+    if (this.disposed) return
+    const sessionIds = new Set<string>()
+    for (const binding of this.store.list()) {
+      if (roomId !== undefined && binding.roomId !== roomId) continue
+      sessionIds.add(binding.sessionId)
+    }
+    for (const run of roomId !== undefined ? this.executions.listForRoom(roomId) : this.executions.list()) {
+      if (run.status !== 'archived') {
+        sessionIds.add(run.sessionId)
+      }
+    }
+    for (const sid of sessionIds) {
+      if (this.disposed) return
+      const existing = this.getLiveAgent(sid)
+      if (!existing) continue
+      try {
+        await this.ensureCapabilitiesInstalled(existing)
+      } catch (err) {
+        this.ctx.logger?.warn?.(`openpals: failed reattaching capabilities to live agent ${sid}: ${String(err)}`)
+      }
+    }
   }
 
   getTurnContextForSession(sessionId: string): ClaimedTurnContext {
@@ -506,6 +546,8 @@ export class AgentBridge {
       dispose()
     }
     this.activeInstalledDisposers.clear()
+    this.activeInstalledAgents.clear()
+    this.installingCapabilities.clear()
     this.turnContextReaders.clear()
     this.streamListeners.clear()
     await Promise.allSettled([...this.deliveryQueues.values()])
@@ -610,20 +652,65 @@ export class AgentBridge {
     })
   }
 
+  private getLiveAgent(sessionId: string): Agent | undefined {
+    const agentsSvc = (this.ctx as { agents?: { get?: (id: SessionId) => Agent | undefined } }).agents
+    if (!agentsSvc || typeof agentsSvc.get !== 'function') return undefined
+    return agentsSvc.get(brandSessionId(sessionId))
+  }
+
+  private async ensureCapabilitiesInstalled(agent: Agent, forceReinstall = false): Promise<void> {
+    if (this.disposed) return
+    const sessionKey = String(agent.id)
+    if (
+      !forceReinstall
+      && this.activeInstalledAgents.get(sessionKey) === agent
+      && this.activeInstalledDisposers.has(sessionKey)
+    ) {
+      return
+    }
+
+    const inFlight = this.installingCapabilities.get(sessionKey)
+    if (inFlight) {
+      await inFlight
+      if (
+        this.disposed
+        || (!forceReinstall
+          && this.activeInstalledAgents.get(sessionKey) === agent
+          && this.activeInstalledDisposers.has(sessionKey))
+      ) {
+        return
+      }
+    }
+
+    const task = this.installCapabilitiesOnAgent(agent)
+    this.installingCapabilities.set(sessionKey, task)
+    try {
+      await task
+    } finally {
+      if (this.installingCapabilities.get(sessionKey) === task) {
+        this.installingCapabilities.delete(sessionKey)
+      }
+    }
+  }
+
   private async installCapabilitiesOnAgent(agent: Agent): Promise<void> {
+    if (this.disposed) return
     const sessionKey = String(agent.id)
     const resolved = this.resolveBindingBySessionId(sessionKey)
     if (!resolved) return
     const { persisted, run } = resolved
-
-    // Clean up any stale disposer if the session was unloaded and resumed
-    this.activeInstalledDisposers.get(sessionKey)?.()
 
     const { roomId, actorId } = persisted
     const effectiveRunId = run?.runId ?? buildExecutionRunId(roomId, actorId, 'lobby')
     const effectiveCwd = run?.worktreePath ?? run?.cwd ?? persisted.workspacePath
 
     await disableLocalTeam(this.ctx, agent)
+    if (this.disposed) return
+
+    // Clean up any stale disposer if the session was unloaded and resumed or reinstalled
+    this.activeInstalledAgents.delete(sessionKey)
+    this.activeInstalledDisposers.get(sessionKey)?.()
+
     if (run?.readOnly) {
       lockLobbyReadOnlyPermissions(agent.session)
     } else {
@@ -757,17 +844,22 @@ export class AgentBridge {
     void lockResidentPermissions
     void restrictResidentTools
 
+    let disposed = false
     const disposeAll = () => {
+      if (disposed) return
+      disposed = true
       offTools()
       offGuard()
       tracker.dispose()
       offPrompt()
       this.turnContextReaders.delete(sessionKey)
     }
+    this.activeInstalledAgents.set(sessionKey, agent)
     this.activeInstalledDisposers.set(sessionKey, disposeAll)
     agent.ctx.effect(() => () => {
       if (this.activeInstalledDisposers.get(sessionKey) === disposeAll) {
         this.activeInstalledDisposers.delete(sessionKey)
+        this.activeInstalledAgents.delete(sessionKey)
       }
       disposeAll()
     })
@@ -963,6 +1055,7 @@ export class AgentBridge {
         readOnly: run.readOnly,
       })
 
+      await this.ensureCapabilitiesInstalled(agent)
       await deliverToAgent(this.ctx, agent, userMsg)
       this.markWakesSeen(wakeIds)
       node.ackWakes(wakeIds)

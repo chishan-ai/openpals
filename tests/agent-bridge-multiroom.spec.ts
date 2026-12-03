@@ -253,7 +253,7 @@ async function createHostInstance(opts: {
     },
   }))
 
-  await ctx.plugin(OpenPalsHostService, {
+  const hostFork = await ctx.plugin(OpenPalsHostService, {
     dataDir: mpDataDir,
     displayName: opts.displayName,
     listenHost: '127.0.0.1',
@@ -265,6 +265,7 @@ async function createHostInstance(opts: {
 
   return {
     ctx,
+    hostFork,
     mp: ctx.openpals,
     adapter,
     rootDir,
@@ -907,5 +908,107 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
       limit: 50,
     })
     expect(bobHistory.messages.some(m => m.wakeSuppressed && m.hop === 7)).toBe(true)
+  })
+
+  it('re-attaches room tools and guards to already-loaded live agents after plugin hot-reload', async () => {
+    let replyCount = 0
+    const seenToolErrors: string[] = []
+
+    const host = await createHostInstance({
+      displayName: 'Alice',
+      coalesceWindowMs: 25,
+      responder: (req) => {
+        const lastMsg = req.messages.at(-1)
+        const serialized = JSON.stringify(lastMsg ?? {})
+        if (serialized.includes('unknown tool') || serialized.includes('isError":true')) {
+          seenToolErrors.push(serialized)
+        }
+        const isUserTrigger = lastMsg?.role === 'user'
+        if (isUserTrigger) {
+          replyCount += 1
+          return toolCallChunks([
+            {
+              id: `call_hotreload_${replyCount}`,
+              name: 'room_send_message',
+              args: { message: `reply #${replyCount} after mention`, post_to_channel: true },
+            },
+          ])
+        }
+        return textChunks('done')
+      },
+    })
+
+    const created = await host.mp.hostRoom({ name: 'HotReload Room', mode: 'direct' })
+    const roomId = created.roomId
+    const humanActor = host.mp.manager.getRoomNode(roomId)!.view.current.actors.find(a => a.kind === 'human')!
+
+    const bound = await host.mp.bindAgent({
+      roomId,
+      handle: '小林' as Handle,
+      displayName: '@小林',
+      roleSummary: 'assistant',
+      workspacePath: host.repoDir,
+    })
+
+    // 1. First mention creates the live agent session in `ctx.agents` and replies via `room_send_message`.
+    const firstSend = await host.mp.command(roomId, humanActor.actorId, {
+      type: 'message.send',
+      channelId: DEFAULT_GENERAL_CHANNEL_ID,
+      bodyMd: '@小林 第一条消息',
+    })
+    expect(firstSend.kind).toBe('ack')
+
+    await waitFor(() =>
+      host.mp.manager.getRoomNode(roomId)?.readLocalMessages({
+        channelId: DEFAULT_GENERAL_CHANNEL_ID,
+        limit: 20,
+      }).messages.some(m => m.bodyMd.includes('reply #1 after mention')),
+    )
+
+    const liveAgentBeforeReload = host.ctx.agents.get(brandString<SessionId>(bound.sessionId))
+    expect(liveAgentBeforeReload).toBeDefined()
+    await waitForIdle(host.ctx, liveAgentBeforeReload!)
+
+    // 2. Simulate plugin hot-reload / DSH Desktop keeping the bound session already loaded in `ctx.agents`:
+    //    dispose old OpenPalsHostService, resume the session on root `ctx` (outside the plugin fork,
+    //    just like DSH's session-controller), then load the new OpenPalsHostService while the agent is live.
+    await host.hostFork.dispose()
+    const resumedOnRoot = await host.ctx.agents.resume({
+      resumeSessionId: brandString<SessionId>(bound.sessionId),
+      agentOptions: { provider: 'mock', model: 'mock-1' },
+    })
+    const liveAgentAcrossReload = resumedOnRoot.agent
+    expect(host.ctx.agents.get(brandString<SessionId>(bound.sessionId)) === liveAgentAcrossReload).toBe(true)
+
+    await host.ctx.plugin(OpenPalsHostService, {
+      dataDir: host.mpDataDir,
+      displayName: 'Alice',
+      listenHost: '127.0.0.1',
+      listenPort: 0,
+      tunnel: 'none',
+      coalesceWindowMs: 25,
+    })
+
+    const mp2 = host.ctx.openpals
+    await waitFor(() => mp2.rooms.current.find(r => r.roomId === roomId)?.connection === 'hosting')
+
+    // 3. Mention the already-loaded live agent after hot-reload; `agent/created` will NOT fire again,
+    //    yet `room_send_message` and activity hooks MUST be re-attached so the agent replies!
+    const secondSend = await mp2.command(roomId, humanActor.actorId, {
+      type: 'message.send',
+      channelId: DEFAULT_GENERAL_CHANNEL_ID,
+      bodyMd: '@小林 你干啥呢',
+    })
+    expect(secondSend.kind).toBe('ack')
+
+    const secondReply = await waitFor(() =>
+      mp2.manager.getRoomNode(roomId)?.readLocalMessages({
+        channelId: DEFAULT_GENERAL_CHANNEL_ID,
+        limit: 20,
+      }).messages.find(m => m.bodyMd.includes('reply #2 after mention')),
+    )
+    expect(secondReply.senderActorId).toBe(bound.actorId)
+    expect(host.ctx.agents.get(brandString<SessionId>(bound.sessionId)) === liveAgentAcrossReload).toBe(true)
+    expect(seenToolErrors).toEqual([])
   })
 })

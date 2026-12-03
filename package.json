@@ -12,9 +12,11 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "vitest run",
-    "test:e2e:web": "node ./scripts/verify-p0-e2e.mjs",
-    "test:e2e:electron": "node ./scripts/verify-p0-electron.mjs",
-    "release:npm": "pnpm run build && all_proxy=\"\" ALL_PROXY=\"\" pnpm -r publish --access public --no-git-checks --registry https://registry.npmjs.org/"
+    "test:smoke": "vitest run tests/smoke-core-flows.spec.ts",
+    "test:e2e:web": "node ./scripts/verify-p1-multiplayer-e2e.mjs",
+    "test:e2e:electron": "node ./scripts/verify-p1-electron.mjs",
+    "verify:release": "pnpm run build && pnpm run typecheck && pnpm test",
+    "release:npm": "pnpm run verify:release && all_proxy=\"\" ALL_PROXY=\"\" pnpm -r publish --access public --no-git-checks --registry https://registry.npmjs.org/"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",

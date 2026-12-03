@@ -858,6 +858,9 @@ export class RoomManager {
     this.activeRooms.set(roomId, bundle)
     this.refreshRoomsObservable()
 
+    // Re-attach room tools/guards to any already-loaded sessions (e.g. after plugin hot-reload)
+    await this.agentBridge.reattachLiveAgents(roomId)
+
     // Re-deliver any unacknowledged wakes for captain-owned bound agents on reopen
     for (const wake of hub.openWakesFor(this.identity.nodeId)) {
       this.agentBridge.enqueueWake(roomId, wake)
@@ -913,6 +916,8 @@ export class RoomManager {
     }
     this.activeRooms.set(params.roomId, bundle)
     this.refreshRoomsObservable()
+    // Re-attach room tools/guards to any already-loaded sessions (e.g. after plugin hot-reload)
+    void this.agentBridge.reattachLiveAgents(params.roomId)
     return bundle
   }
 
