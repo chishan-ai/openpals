@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Input, Modal, StateDot, Tag, writeClipboard } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   AgentPresetOption,
@@ -11,6 +11,7 @@ import type {
   RoomId,
 } from 'openpals-protocol'
 import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
+import { useImeCompositionGuard } from '../ime-utils.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
 
@@ -168,8 +169,7 @@ function HostRoomDialog(props: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [elapsedMs, setElapsedMs] = useState(0)
-  const composingRef = useRef(false)
-  const lastCompositionEndRef = useRef(0)
+  const roomNameIme = useImeCompositionGuard()
 
   const canSubmit = name.trim().length > 0 && !busy
 
@@ -377,20 +377,10 @@ function HostRoomDialog(props: {
                 setName(e.target.value)
                 if (error) setError(null)
               }}
-              onCompositionStart={() => {
-                composingRef.current = true
-              }}
-              onCompositionEnd={() => {
-                composingRef.current = false
-                lastCompositionEndRef.current = Date.now()
-              }}
+              {...roomNameIme.compositionProps}
               onKeyDown={(e) => {
-                const isIme =
-                  composingRef.current ||
-                  e.nativeEvent.isComposing ||
-                  e.keyCode === 229 ||
-                  Date.now() - lastCompositionEndRef.current < 100
-                if (e.key === 'Enter' && !isIme && canSubmit) {
+                if (roomNameIme.isImeEvent(e)) return
+                if (e.key === 'Enter' && canSubmit) {
                   e.preventDefault()
                   void handleConfirm()
                 }

@@ -17,6 +17,7 @@ import type {
   ThreadId,
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
+import { useImeCompositionGuard } from '../ime-utils.js'
 import type { InspectorTab } from '../model.js'
 import { connectionToDotState, formatHHMM } from '../styles.js'
 
@@ -61,6 +62,7 @@ export function RoomHeader(props: {
   const [searchOpen, setSearchOpen] = useState(false)
   const [localQuery, setLocalQuery] = useState(props.searchQuery)
   const searchWrapRef = useRef<HTMLDivElement | null>(null)
+  const searchIme = useImeCompositionGuard()
   useDismissOnOutsidePointer(searchWrapRef, searchOpen, setSearchOpen)
 
   const online = summary.connection === 'hosting' || summary.connection === 'connected'
@@ -175,7 +177,9 @@ export function RoomHeader(props: {
                       setLocalQuery(v)
                       if (!v.trim()) props.onClearSearch()
                     }}
+                    {...searchIme.compositionProps}
                     onKeyDown={(e) => {
+                      if (searchIme.isImeEvent(e)) return
                       if (e.key === 'Enter') {
                         e.preventDefault()
                         void props.onSearch(localQuery)

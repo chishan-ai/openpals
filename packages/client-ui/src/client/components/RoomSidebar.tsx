@@ -10,6 +10,7 @@ import type {
   RoomId,
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
+import { useImeCompositionGuard } from '../ime-utils.js'
 import type { ActiveRoomViewState } from '../model.js'
 import { activityToDotState } from '../styles.js'
 import { RoomSwitcher } from './RoomSwitcher.js'
@@ -53,6 +54,7 @@ export function RoomSidebar(props: {
 }) {
   const [newChannel, setNewChannel] = useState('')
   const [creating, setCreating] = useState(false)
+  const newChannelIme = useImeCompositionGuard()
 
   const roomBindings = props.bindings.filter(b => b.roomId === props.roomId)
   const sharedBindings = roomBindings.filter(b => b.sharedWorkspace)
@@ -174,7 +176,9 @@ export function RoomSidebar(props: {
               data-testid="new-channel-input"
               placeholder={props.t('newChannelPlaceholder')}
               onChange={e => setNewChannel(e.target.value)}
+              {...newChannelIme.compositionProps}
               onKeyDown={(e) => {
+                if (newChannelIme.isImeEvent(e)) return
                 if (e.key === 'Enter') {
                   e.preventDefault()
                   void handleAddChannel()

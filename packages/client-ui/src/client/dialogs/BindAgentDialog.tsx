@@ -7,6 +7,7 @@ import {
   type RoomId,
 } from 'openpals-protocol'
 import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
+import { useImeCompositionGuard } from '../ime-utils.js'
 import { suggestAgentHandle } from '../model.js'
 import { DialogErrorBox, ModalHeaderRow } from './RoomDialogs.js'
 
@@ -60,6 +61,8 @@ export function BindAgentDialog(props: {
   const [roleSummary, setRoleSummary] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const handleIme = useImeCompositionGuard()
+  const roleIme = useImeCompositionGuard()
 
   useEffect(() => {
     if (!workspaceEdited && workspacePath === '' && workspaces.length > 0) {
@@ -176,7 +179,9 @@ export function BindAgentDialog(props: {
               onFocus={() => setHandleFocused(true)}
               onBlur={() => setHandleFocused(false)}
               onChange={e => setHandle(e.target.value)}
+              {...handleIme.compositionProps}
               onKeyDown={(e) => {
+                if (handleIme.isImeEvent(e)) return
                 if (e.key === 'Enter' && canSubmit) {
                   e.preventDefault()
                   void handleConfirm()
@@ -415,7 +420,9 @@ export function BindAgentDialog(props: {
             value={roleSummary}
             placeholder={props.t('agentRolePlaceholder')}
             onChange={e => setRoleSummary(e.target.value)}
+            {...roleIme.compositionProps}
             onKeyDown={(e) => {
+              if (roleIme.isImeEvent(e)) return
               if (e.key === 'Enter' && canSubmit) {
                 e.preventDefault()
                 void handleConfirm()

@@ -10,6 +10,7 @@ import type {
   ThreadView,
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
+import { useImeCompositionGuard } from '../ime-utils.js'
 import { activityToDotState, actorAvatarLabel } from '../styles.js'
 import { analyzeThreadWakeState } from '../thread-utils.js'
 import { MessageContent } from './MessageContent.js'
@@ -59,6 +60,7 @@ export function ThreadPane(props: {
 
   const composerWrapRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const composerIme = useImeCompositionGuard()
   useDismissOnOutsidePointer(composerWrapRef, mentionMenuOpen, setMentionMenuOpen)
 
   const threadKey = props.thread?.threadId ?? props.draftRootMessage?.messageId ?? ''
@@ -673,8 +675,9 @@ export function ThreadPane(props: {
             disabled={!props.online || sending}
             placeholder={composerPlaceholder}
             onChange={e => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+            {...composerIme.compositionProps}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (composerIme.isImeEvent(e)) return
               if (mentionMenuOpen && mentionCandidates.length > 0) {
                 if (e.key === 'ArrowDown') {
                   e.preventDefault()
