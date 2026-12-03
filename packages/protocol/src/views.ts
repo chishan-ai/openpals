@@ -39,6 +39,7 @@ export type TaskStatus = z.infer<typeof TaskStatusSchema>
 
 export const WakeReasonSchema = z.enum([
   'mention',
+  'thread_reply',
   'task_assigned',
   'handoff',
   'review_requested',
@@ -197,6 +198,7 @@ export const WakeViewSchema = z.object({
   targetActorId: ActorIdSchema,
   reason: WakeReasonSchema,
   triggerSeq: z.number().int().positive(),
+  triggerMessageId: MessageIdSchema.optional(),
   hop: z.number().int().nonnegative(),
   channelId: ChannelIdSchema,
   threadId: ThreadIdSchema.optional(),

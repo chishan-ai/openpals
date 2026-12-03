@@ -243,10 +243,20 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
               activities={activeRoom.agentActivities}
               actors={activeRoom.actors}
               online={online}
-              onReply={bodyMd =>
+              onReply={(bodyMd, opts) =>
                 activeThread
-                  ? model.sendMessage({ channelId, threadId: activeThread.threadId, bodyMd })
-                  : model.sendMessage({ channelId, replyToMessageId: draftRootMessage!.messageId, bodyMd })
+                  ? model.sendMessage({
+                      channelId,
+                      threadId: activeThread.threadId,
+                      bodyMd,
+                      ...(opts?.suppressImplicitWake ? { suppressImplicitWake: true } : {}),
+                    })
+                  : model.sendMessage({
+                      channelId,
+                      replyToMessageId: draftRootMessage!.messageId,
+                      bodyMd,
+                      ...(opts?.suppressImplicitWake ? { suppressImplicitWake: true } : {}),
+                    })
               }
               onToggleStatus={activeThread ? next => model.setThreadStatus(activeThread.threadId, next) : undefined}
               onSelectTask={handleSelectTaskFromMessage}

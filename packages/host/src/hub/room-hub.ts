@@ -63,6 +63,7 @@ import {
   HUB_SCHEMA_SQL,
   escapeLikePattern,
   escapeTrigramPhrase,
+  migrateHubSchema,
   pruneHubRetention,
 } from './schema.js'
 import {
@@ -409,6 +410,7 @@ export class RoomHub {
         chmodSync(dbPath, 0o600)
       }
       db.exec(HUB_SCHEMA_SQL)
+      migrateHubSchema(db)
 
       const nowFn = init?.now ?? (() => Date.now())
       const nowMs = nowFn()
@@ -1098,24 +1100,37 @@ export class RoomHub {
               }
               resolvedThreadId = rootMsg.thread_id as ThreadId
             } else {
-              if (resolvedThreadId !== undefined) {
-                throw new HubCommandFailure(
-                  'VALIDATION_FAILED',
-                  'Cannot specify both threadId and a threadless replyToMessageId',
+              const existingThread = this.db
+                .prepare('SELECT thread_id FROM threads WHERE root_message_id = ? AND channel_id = ?')
+                .get(rootMsg.message_id, action.channelId) as { thread_id: string } | undefined
+              if (existingThread !== undefined) {
+                if (resolvedThreadId !== undefined && resolvedThreadId !== existingThread.thread_id) {
+                  throw new HubCommandFailure(
+                    'VALIDATION_FAILED',
+                    'threadId conflicts with replyToMessageId existing thread',
+                  )
+                }
+                resolvedThreadId = existingThread.thread_id as ThreadId
+              } else {
+                if (resolvedThreadId !== undefined) {
+                  throw new HubCommandFailure(
+                    'VALIDATION_FAILED',
+                    'Cannot specify both threadId and a threadless replyToMessageId',
+                  )
+                }
+                const newThreadId = createThreadId(nowMs)
+                const rawTitle = rootMsg.body_md.replace(/\s+/g, ' ').trim().slice(0, 80)
+                this.db
+                  .prepare(`
+                    INSERT INTO threads (thread_id, channel_id, root_message_id, title, status, last_message_at, created_at)
+                    VALUES (?, ?, ?, ?, 'open', ?, ?)
+                  `)
+                  .run(newThreadId, action.channelId, rootMsg.message_id, rawTitle, nowMs, nowMs)
+                resolvedThreadId = newThreadId
+                newlyCreatedThread = mapThreadRow(
+                  this.db.prepare('SELECT * FROM threads WHERE thread_id = ?').get(newThreadId) as unknown as ThreadRow,
                 )
               }
-              const newThreadId = createThreadId(nowMs)
-              const rawTitle = rootMsg.body_md.replace(/\s+/g, ' ').trim().slice(0, 80)
-              this.db
-                .prepare(`
-                  INSERT INTO threads (thread_id, channel_id, root_message_id, title, status, last_message_at, created_at)
-                  VALUES (?, ?, ?, ?, 'open', ?, ?)
-                `)
-                .run(newThreadId, action.channelId, rootMsg.message_id, rawTitle, nowMs, nowMs)
-              resolvedThreadId = newThreadId
-              newlyCreatedThread = mapThreadRow(
-                this.db.prepare('SELECT * FROM threads WHERE thread_id = ?').get(newThreadId) as unknown as ThreadRow,
-              )
             }
           }
 
@@ -1190,6 +1205,7 @@ export class RoomHub {
                 insertPendingWake(this.db, {
                   targetActorId: targetRow.actor_id as ActorId,
                   triggerSeq: seq,
+                  triggerMessageId: messageId,
                   hop,
                   reason: 'mention',
                   channelId: action.channelId,
@@ -1198,6 +1214,71 @@ export class RoomHub {
                   nowMs,
                 }),
               )
+            }
+
+            // Phase 2: Implicit `thread_reply` wakeup ONLY for human replies in a single-agent thread
+            // when no explicit `@mention` was written and `suppressImplicitWake` is not set.
+            if (
+              caller.kind === 'human'
+              && resolvedThreadId !== undefined
+              && mentionedActors.length === 0
+              && action.suppressImplicitWake !== true
+            ) {
+              const threadForWake = newlyCreatedThread ?? touchedThread
+              const rootMsgId = threadForWake?.rootMessageId ?? null
+              const priorRows = (
+                rootMsgId !== null
+                  ? this.db
+                      .prepare(
+                        'SELECT sender_actor_id, mentions_json FROM messages WHERE (thread_id = ? OR message_id = ?) AND message_id != ?',
+                      )
+                      .all(resolvedThreadId, rootMsgId, messageId)
+                  : this.db
+                      .prepare('SELECT sender_actor_id, mentions_json FROM messages WHERE thread_id = ? AND message_id != ?')
+                      .all(resolvedThreadId, messageId)
+              ) as unknown as { sender_actor_id: string; mentions_json: string }[]
+
+              const activeActorById = new Map(activeActorRows.map(r => [r.actor_id, r]))
+              const participantAgentIds = new Set<ActorId>()
+              for (const row of priorRows) {
+                const senderRow = activeActorById.get(row.sender_actor_id)
+                if (senderRow && senderRow.kind !== 'human') {
+                  participantAgentIds.add(senderRow.actor_id as ActorId)
+                }
+                try {
+                  const handles = JSON.parse(row.mentions_json) as unknown
+                  if (Array.isArray(handles)) {
+                    for (const h of handles) {
+                      if (typeof h !== 'string') continue
+                      const target = actorByHandle.get(h)
+                      if (target && target.kind !== 'human') {
+                        participantAgentIds.add(target.actor_id as ActorId)
+                      }
+                    }
+                  }
+                } catch {
+                  // Ignore malformed mentions_json
+                }
+              }
+
+              if (participantAgentIds.size === 1) {
+                const [soleAgentId] = participantAgentIds
+                if (soleAgentId !== undefined && soleAgentId !== caller.actorId) {
+                  committedWakes.push(
+                    insertPendingWake(this.db, {
+                      targetActorId: soleAgentId,
+                      triggerSeq: seq,
+                      triggerMessageId: messageId,
+                      hop,
+                      reason: 'thread_reply',
+                      channelId: action.channelId,
+                      threadId: resolvedThreadId,
+                      senderActorId: caller.actorId,
+                      nowMs,
+                    }),
+                  )
+                }
+              }
             }
           }
 

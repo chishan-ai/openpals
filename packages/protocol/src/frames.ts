@@ -210,6 +210,7 @@ export const CommandActionSchema = z.discriminatedUnion('type', [
     replyToMessageId: MessageIdSchema.optional(),
     bodyMd: BodyMdSchema,
     blocks: z.array(MessageBlockSchema).max(20).optional(),
+    suppressImplicitWake: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('thread.set_status'),

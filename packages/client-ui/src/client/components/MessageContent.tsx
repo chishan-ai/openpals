@@ -1,15 +1,18 @@
 import type { ReactNode } from 'react'
 import type { MessageBlock, TaskId } from 'openpals-protocol'
 
-type InlineSegment =
+export type InlineSegment =
   | { readonly kind: 'text'; readonly value: string }
   | { readonly kind: 'code'; readonly value: string }
+  | { readonly kind: 'bold'; readonly value: string }
+  | { readonly kind: 'italic'; readonly value: string }
+  | { readonly kind: 'link'; readonly label: string; readonly href: string }
   | { readonly kind: 'mention'; readonly value: string }
   | { readonly kind: 'task'; readonly value: TaskId }
 
-const INLINE_TOKEN_RE = /(`[^`\n]+`)|((?:^|(?<=[^a-zA-Z0-9\u3400-\u9fff\uf900-\ufaff_-]))@(?:[\u3400-\u9fff\uf900-\ufaff][a-z0-9\u3400-\u9fff\uf900-\ufaff_-]{0,31}|[a-z0-9][a-z0-9\u3400-\u9fff\uf900-\ufaff_-]{1,31}))|\b(task-\d+)\b/g
+const INLINE_TOKEN_RE = /(`[^`\n]+`)|(\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))|(\*\*([^*\n]+?)\*\*)|((?<![*\w])\*([^\s*\n](?:[^*\n]*?[^\s*\n])?)\*(?![*\w]))|((?:^|(?<=[^a-zA-Z0-9\u3400-\u9fff\uf900-\ufaff_-]))@(?:[\u3400-\u9fff\uf900-\ufaff][a-z0-9\u3400-\u9fff\uf900-\ufaff_-]{0,31}|[a-z0-9][a-z0-9\u3400-\u9fff\uf900-\ufaff_-]{1,31}))|\b(task-\d+)\b/g
 
-function tokenizeInline(text: string): InlineSegment[] {
+export function tokenizeInline(text: string): InlineSegment[] {
   const out: InlineSegment[] = []
   let lastIndex = 0
   for (const match of text.matchAll(INLINE_TOKEN_RE)) {
@@ -17,9 +20,15 @@ function tokenizeInline(text: string): InlineSegment[] {
     if (idx > lastIndex) {
       out.push({ kind: 'text', value: text.slice(lastIndex, idx) })
     }
-    const [full, codeTok, mentionTok, taskTok] = match
+    const [full, codeTok, linkTok, linkLabel, linkHref, boldTok, boldInner, italicTok, italicInner, mentionTok, taskTok] = match
     if (codeTok) {
       out.push({ kind: 'code', value: codeTok.slice(1, -1) })
+    } else if (linkTok && linkLabel && linkHref) {
+      out.push({ kind: 'link', label: linkLabel, href: linkHref })
+    } else if (boldTok && boldInner) {
+      out.push({ kind: 'bold', value: boldInner })
+    } else if (italicTok && italicInner) {
+      out.push({ kind: 'italic', value: italicInner })
     } else if (mentionTok) {
       out.push({ kind: 'mention', value: mentionTok })
     } else if (taskTok) {
@@ -72,7 +81,7 @@ export function MessageContent(props: {
     b => b.type === 'task_ref' && typeof b.data?.taskId === 'string',
   )
 
-  const renderInline = (text: string, keyPrefix: string): ReactNode[] =>
+  const renderInline = (text: string, keyPrefix: string, depth = 0): ReactNode[] =>
     tokenizeInline(text).map((tok, i) => {
       const key = `${keyPrefix}-${i}`
       switch (tok.kind) {
@@ -83,6 +92,34 @@ export function MessageContent(props: {
             <code key={key} className="mp-inline-code">
               {tok.value}
             </code>
+          )
+        case 'bold':
+          return (
+            <strong key={key} style={{ fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }}>
+              {depth < 1 ? renderInline(tok.value, `${key}-b`, depth + 1) : tok.value}
+            </strong>
+          )
+        case 'italic':
+          return (
+            <em key={key} style={{ fontStyle: 'italic' }}>
+              {depth < 1 ? renderInline(tok.value, `${key}-i`, depth + 1) : tok.value}
+            </em>
+          )
+        case 'link':
+          return (
+            <a
+              key={key}
+              href={tok.href}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: 'var(--dsw-alias-state-business-primary)',
+                textDecoration: 'underline',
+                textUnderlineOffset: '2px',
+              }}
+            >
+              {tok.label}
+            </a>
           )
         case 'mention':
           return (

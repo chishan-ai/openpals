@@ -662,6 +662,7 @@ export class ClientRoomModel {
     threadId?: ThreadId
     replyToMessageId?: MessageId
     blocks?: MessageBlock[]
+    suppressImplicitWake?: boolean
   }): Promise<void> {
     const text = params.bodyMd.trim()
     if (!text) return
@@ -673,6 +674,7 @@ export class ClientRoomModel {
       ...(params.replyToMessageId ? { replyToMessageId: params.replyToMessageId } : {}),
       bodyMd: text,
       ...(params.blocks && params.blocks.length > 0 ? { blocks: params.blocks } : {}),
+      ...(params.suppressImplicitWake ? { suppressImplicitWake: true } : {}),
     })
     if (res.kind === 'err') {
       this.update({ lastError: `${res.code}: ${res.message}` })

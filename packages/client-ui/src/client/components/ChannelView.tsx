@@ -29,6 +29,7 @@ import {
   formatRelativeShort,
 } from '../styles.js'
 import { MessageContent } from './MessageContent.js'
+import { stripMarkdownForPreview } from '../thread-utils.js'
 
 function activityBannerDescription(
   act: AgentActivityState,
@@ -102,11 +103,28 @@ export function ChannelView(props: {
   })
 
   const replyCounts = new Map<ThreadId, number>()
+  const latestReplyByThread = new Map<ThreadId, MessageView>()
+  const participantsByThread = new Map<ThreadId, ActorView[]>()
   for (const m of props.messages) {
     if (m.threadId) {
       const th = threadsById.get(m.threadId)
       if (th && th.rootMessageId !== m.messageId) {
         replyCounts.set(m.threadId, (replyCounts.get(m.threadId) ?? 0) + 1)
+        const prev = latestReplyByThread.get(m.threadId)
+        if (!prev || m.seq > prev.seq) {
+          latestReplyByThread.set(m.threadId, m)
+        }
+        const sender = actorMap.get(m.senderActorId)
+        if (sender) {
+          let list = participantsByThread.get(m.threadId)
+          if (!list) {
+            list = []
+            participantsByThread.set(m.threadId, list)
+          }
+          if (list.length < 3 && !list.some(a => a.actorId === sender.actorId)) {
+            list.push(sender)
+          }
+        }
       }
     }
   }
@@ -345,83 +363,121 @@ export function ChannelView(props: {
                         blocks={msg.blocks}
                         onSelectTask={props.onSelectTask}
                       />
-
-                      {attachedThread && (
-                        <div>
-                          <button
-                            type="button"
-                            data-testid={`open-thread-btn-${attachedThread.threadId}`}
-                            onClick={() => props.onOpenThread(attachedThread.threadId)}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              height: '24px',
-                              padding: '0 10px',
-                              borderRadius: '999px',
-                              border: 'none',
-                              cursor: 'pointer',
-                              background: 'var(--dsw-alias-state-business-tertiary)',
-                              color: 'var(--dsw-alias-state-business-primary)',
-                              fontFamily: 'var(--dsw-font-family)',
-                              fontSize: '12px',
-                              lineHeight: '18px',
-                            }}
-                          >
-                            <span
-                              style={{
-                                width: '6px',
-                                height: '6px',
-                                borderRadius: '999px',
-                                background: 'var(--dsw-alias-state-business-primary)',
-                              }}
-                            />
-                            <span>
-                              {replies} {props.t('viewThreadBtn')} ·{' '}
-                              {isThreadOpen
-                                ? props.t('threadExpandedLabel')
-                                : `${props.t('threadLastReplyPrefix')} ${formatRelativeShort(attachedThread.lastMessageAt, nowMs, isEn)}`}
-                            </span>
-                          </button>
-                        </div>
-                      )}
                     </div>
                   )}
 
-                  {/* Thread trigger for human messages or messages without existing thread */}
-                  {isHuman && attachedThread ? (
-                    <button
-                      type="button"
-                      data-testid={`open-thread-btn-${attachedThread.threadId}`}
-                      onClick={() => props.onOpenThread(attachedThread.threadId)}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        height: '24px',
-                        padding: '0 10px',
-                        borderRadius: '999px',
-                        border: 'none',
-                        cursor: 'pointer',
-                        background: 'var(--dsw-alias-state-business-tertiary)',
-                        color: 'var(--dsw-alias-state-business-primary)',
-                        fontFamily: 'var(--dsw-font-family)',
-                        fontSize: '12px',
-                      }}
-                    >
-                      <span
+                  {/* Unified Thread Preview Strip (Figma Screen 5 / Phase 2) or Start-Thread trigger */}
+                  {attachedThread ? (() => {
+                    const latestReply = latestReplyByThread.get(attachedThread.threadId)
+                    const latestSender = latestReply ? actorMap.get(latestReply.senderActorId) : undefined
+                    const previewBody = latestReply ? stripMarkdownForPreview(latestReply.bodyMd) : ''
+                    const participants = participantsByThread.get(attachedThread.threadId) ?? []
+                    return (
+                      <button
+                        type="button"
+                        data-testid={`open-thread-btn-${attachedThread.threadId}`}
+                        onClick={() => props.onOpenThread(attachedThread.threadId)}
                         style={{
-                          width: '6px',
-                          height: '6px',
-                          borderRadius: '999px',
-                          background: 'var(--dsw-alias-state-business-primary)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          maxWidth: '640px',
+                          width: '100%',
+                          padding: '7px 12px 7px 10px',
+                          borderRadius: 'var(--dsw-radius-md, 12px)',
+                          border: isThreadOpen
+                            ? '1px solid var(--dsw-alias-state-business-primary)'
+                            : 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+                          background: isThreadOpen
+                            ? 'var(--dsw-alias-state-business-tertiary)'
+                            : 'var(--dsw-alias-card-fill)',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          fontFamily: 'var(--dsw-font-family)',
+                          fontSize: '12px',
+                          lineHeight: '18px',
+                          color: 'var(--dsw-alias-label-secondary)',
                         }}
-                      />
-                      <span>
-                        {replies} {props.t('viewThreadBtn')}
-                      </span>
-                    </button>
-                  ) : !attachedThread && props.online ? (
+                      >
+                        {participants.length > 0 && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                            {participants.map((p, idx) => {
+                              const pHuman = p.kind === 'human'
+                              return (
+                                <span
+                                  key={p.actorId}
+                                  className={pHuman ? 'mp-mono' : undefined}
+                                  style={{
+                                    width: '20px',
+                                    height: '20px',
+                                    borderRadius: '999px',
+                                    marginLeft: idx === 0 ? 0 : '-4px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: '9px',
+                                    fontWeight: 500,
+                                    background: pHuman
+                                      ? 'var(--dsw-alias-button-primary-fill)'
+                                      : 'var(--dsw-alias-state-business-tertiary)',
+                                    color: pHuman
+                                      ? 'var(--dsw-alias-label-primary-foreground)'
+                                      : 'var(--dsw-alias-state-business-primary)',
+                                    border: pHuman
+                                      ? '1px solid var(--dsw-alias-card-fill)'
+                                      : '0.5px solid var(--dsw-alias-state-business-primary)',
+                                  }}
+                                >
+                                  {actorAvatarLabel(p.handle, p.kind)}
+                                </span>
+                              )
+                            })}
+                          </span>
+                        )}
+
+                        <span
+                          style={{
+                            fontWeight: 500,
+                            color: 'var(--dsw-alias-state-business-primary)',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {replies} {props.t('viewThreadBtn')}
+                        </span>
+
+                        {previewBody && (
+                          <span
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              color: 'var(--dsw-alias-label-secondary)',
+                            }}
+                          >
+                            · @{latestSender?.handle ?? latestReply?.senderActorId}：{previewBody}
+                          </span>
+                        )}
+
+                        {isThreadOpen ? (
+                          <Tag tone="info">{props.t('threadExpandedLabel')}</Tag>
+                        ) : (
+                          <span
+                            className="mp-mono"
+                            style={{
+                              flexShrink: 0,
+                              marginLeft: 'auto',
+                              fontSize: '11px',
+                              color: 'var(--dsw-alias-label-caption)',
+                            }}
+                          >
+                            {formatRelativeShort(attachedThread.lastMessageAt, nowMs, isEn)} ›
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })() : props.online ? (
                     <Button
                       size="sm"
                       variant="ghost"

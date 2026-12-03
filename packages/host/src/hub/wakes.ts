@@ -4,6 +4,7 @@ import {
   type ActorId,
   type ChannelId,
   type DomainEvent,
+  type MessageId,
   type NodeId,
   type TaskId,
   type ThreadId,
@@ -15,6 +16,7 @@ export interface PendingWakeRow {
   wake_id: string
   target_actor_id: string
   trigger_seq: number
+  trigger_message_id: string | null
   hop: number
   reason: WakeReason
   channel_id: string
@@ -31,6 +33,7 @@ export function mapWakeRow(row: PendingWakeRow): WakeView {
     targetActorId: row.target_actor_id as ActorId,
     reason: row.reason,
     triggerSeq: row.trigger_seq,
+    ...(row.trigger_message_id === null ? {} : { triggerMessageId: row.trigger_message_id as MessageId }),
     hop: row.hop,
     channelId: row.channel_id as ChannelId,
     ...(row.thread_id === null ? {} : { threadId: row.thread_id as ThreadId }),
@@ -79,6 +82,7 @@ export function insertPendingWake(
   params: {
     targetActorId: ActorId
     triggerSeq: number
+    triggerMessageId?: MessageId
     hop: number
     reason: WakeReason
     channelId: ChannelId
@@ -91,13 +95,14 @@ export function insertPendingWake(
   const wakeId = `wake_${mintUuidV7Hex(params.nowMs)}`
   db.prepare(`
     INSERT INTO pending_wakes (
-      wake_id, target_actor_id, trigger_seq, hop, reason,
+      wake_id, target_actor_id, trigger_seq, trigger_message_id, hop, reason,
       channel_id, thread_id, task_id, sender_actor_id, created_at, acked_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
   `).run(
     wakeId,
     params.targetActorId,
     params.triggerSeq,
+    params.triggerMessageId ?? null,
     params.hop,
     params.reason,
     params.channelId,
@@ -111,6 +116,7 @@ export function insertPendingWake(
     targetActorId: params.targetActorId,
     reason: params.reason,
     triggerSeq: params.triggerSeq,
+    ...(params.triggerMessageId === undefined ? {} : { triggerMessageId: params.triggerMessageId }),
     hop: params.hop,
     channelId: params.channelId,
     ...(params.threadId === undefined ? {} : { threadId: params.threadId }),

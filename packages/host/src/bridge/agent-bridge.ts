@@ -212,7 +212,7 @@ export class AgentBridge {
     }
     this.inFlightWakeIds.add(wake.wakeId)
 
-    const scopeKey = wake.threadId ?? wake.channelId
+    const scopeKey = wake.threadId ?? `${wake.channelId}::${wake.senderActorId}`
     const bucketKey = `${roomId}::${wake.targetActorId}::${scopeKey}`
     let bucket = this.buckets.get(bucketKey)
     if (!bucket) {
@@ -459,8 +459,8 @@ export class AgentBridge {
     const channelName = channelsById.get(channelId)?.name ?? 'general'
     const threadId: ThreadId | undefined = first.threadId
 
-    const allMentions = wakes.every(w => w.reason === 'mention')
-    if (allMentions) {
+    const allMessageWakes = wakes.every(w => w.reason === 'mention' || w.reason === 'thread_reply')
+    if (allMessageWakes) {
       const localPage = node.readLocalMessages({
         channelId,
         ...(threadId === undefined ? {} : { threadId }),
@@ -471,6 +471,8 @@ export class AgentBridge {
       const firstOwner = firstSender?.ownerHumanActorId
         ? actorsById.get(firstSender.ownerHumanActorId)?.handle
         : undefined
+      const triggerMessageId = first.triggerMessageId ?? msgBySeq.get(first.triggerSeq)?.messageId
+      const relayReason = wakes.every(w => w.reason === 'thread_reply') ? 'thread_reply' : 'mention'
 
       let combinedBody: string
       if (wakes.length === 1) {
@@ -491,6 +493,8 @@ export class AgentBridge {
         channelId,
         channelName,
         ...(threadId === undefined ? {} : { threadId }),
+        ...(triggerMessageId === undefined ? {} : { triggerMessageId }),
+        reason: relayReason,
         senderHandle: (firstSender?.handle ?? 'teammate') as Handle,
         senderKind: firstSender?.kind ?? 'human',
         ...(firstOwner === undefined ? {} : { senderOwnerHandle: firstOwner }),
@@ -504,14 +508,15 @@ export class AgentBridge {
     const lines = wakes.map((w) => {
       const sender = actorsById.get(w.senderActorId)
       const senderLabel = sender ? `@${sender.handle}` : w.senderActorId
-      if (w.reason === 'mention') {
+      if (w.reason === 'mention' || w.reason === 'thread_reply') {
         const page = node.readLocalMessages({
           channelId: w.channelId,
           ...(w.threadId === undefined ? {} : { threadId: w.threadId }),
           limit: 50,
         })
         const hit = page.messages.find(m => m.seq === w.triggerSeq)
-        return `Mentioned by ${senderLabel} in #${channelName} (seq ${w.triggerSeq}): ${hit?.bodyMd ?? ''}`
+        const prefix = w.reason === 'thread_reply' ? 'Thread reply from' : 'Mentioned by'
+        return `${prefix} ${senderLabel} in #${channelName} (seq ${w.triggerSeq}): ${hit?.bodyMd ?? ''}`
       }
       const task = w.taskId ? tasksById.get(w.taskId) : undefined
       const taskInfo = task

@@ -5,9 +5,10 @@
 | Document | Version | Content |
 | :--- | :--- | :--- |
 | [L0 architecture](design/L0-architecture.md) | v2.7 | Topology, five layers, entry points, connectivity and encryption, agent rules, package layout, MVP phases |
-| [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.6 | Identifiers, storage schema, handshake and relay protocol, sync, domain events, task states, agent identity and wakeup |
-| [L2 interfaces](design/L2-interfaces.md) | v3.8 | Module signatures, room tool schemas, console UI components, P0 plan |
+| [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.9 | Identifiers, storage schema, handshake and relay protocol, sync, domain events, task states, agent identity and wakeup |
+| [L2 interfaces](design/L2-interfaces.md) | v3.11 | Module signatures, room tool schemas, console UI components, P0 plan |
 | [Development plan](design/development-plan.md) | v1.2 | P1/P2 scope cut, P0 stub retirement schedule, M0–M7 milestones, and test DoD |
+| [Conversation & threading](design/conversation-and-threading.md) | v1.0 | Auto-threading for channel `@mention` replies, single-agent thread implicit wakeup, Hub dedup/coalescing, Thread Preview Strip, Smart ThreadPane, and Markdown rendering |
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 

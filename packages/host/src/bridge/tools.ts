@@ -446,7 +446,11 @@ export function installRoomTools(agentCtx: Context, deps: RoomToolsDeps): () => 
         thread_id: { type: 'string', description: 'Existing thread id; defaults to wake thread when applicable.' },
         reply_to_message_id: {
           type: 'string',
-          description: 'Reply to a root channel message (auto-creates a thread if none exists).',
+          description: 'Reply to a root channel message (auto-creates or reuses its thread); defaults to the triggering channel message when replying.',
+        },
+        post_to_channel: {
+          type: 'boolean',
+          description: 'Set true to post a new top-level channel message instead of replying in the triggering message thread.',
         },
       },
       output: {
@@ -483,18 +487,34 @@ export function installRoomTools(agentCtx: Context, deps: RoomToolsDeps): () => 
         }
         const turnCtx = deps.getTurnContext()
         const targetCh = resolveChannelOrThrow(view, args.channel, turnCtx.channelId)
-        const replyToId = args.reply_to_message_id?.trim() ? (args.reply_to_message_id.trim() as MessageId) : undefined
-
+        let replyToId = args.reply_to_message_id?.trim() ? (args.reply_to_message_id.trim() as MessageId) : undefined
         let threadId: ThreadId | undefined = args.thread_id?.trim() ? (args.thread_id.trim() as ThreadId) : undefined
+        const postToChannel = args.post_to_channel === true
+
+        if (postToChannel && (threadId !== undefined || replyToId !== undefined)) {
+          throw new Error('post_to_channel cannot be combined with thread_id or reply_to_message_id')
+        }
+
+        const isCrossChannelExplicit = args.channel !== undefined
+          && turnCtx.channelId !== undefined
+          && targetCh.channelId !== turnCtx.channelId
+
         if (
           threadId === undefined
           && replyToId === undefined
-          && args.channel === undefined
-          && turnCtx.threadId !== undefined
+          && !postToChannel
+          && !isCrossChannelExplicit
         ) {
-          const turnThread = view.threads.find(t => t.threadId === turnCtx.threadId)
-          if (!turnThread || turnThread.channelId === targetCh.channelId) {
-            threadId = turnCtx.threadId
+          if (turnCtx.threadId !== undefined) {
+            const turnThread = view.threads.find(t => t.threadId === turnCtx.threadId)
+            if (!turnThread || turnThread.channelId === targetCh.channelId) {
+              threadId = turnCtx.threadId
+            }
+          } else if (
+            turnCtx.triggerMessageId !== undefined
+            && (turnCtx.channelId === undefined || turnCtx.channelId === targetCh.channelId)
+          ) {
+            replyToId = turnCtx.triggerMessageId
           }
         }
 

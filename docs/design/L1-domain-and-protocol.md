@@ -1,6 +1,8 @@
-# `dsh-multiplayer` L1 设计（v6.8）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.9）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
+> **v6.9 说明**：合入 [对话流与话题协作设计](conversation-and-threading.md) Phase 1–2：（1）`threads.root_message_id` 增加部分唯一索引 `uq_threads_root_message`，`RoomHub` 处理 `replyToMessageId` 时优先复用指向同一根消息的已有 Thread，消除并发回复重复建串；（2）`pending_wakes` 与 `WakeView` 增加可选 `triggerMessageId`（列 `trigger_message_id`）及 `reason = 'thread_reply'`，用于频道根消息唤醒后的精准分桶与默认话题回复；（3）`message.send` 增加可选 `suppressImplicitWake`，支持人类在单 Agent 话题内无 `@` 追问时自动唤醒或显式静音。
+>
 > **v6.8 说明**：`Handle`（1.2）与 `@提及` 解析（7.6）放开中文及中英混合名字支持（CJK 首字符允许 1..32 位，ASCII 首字符允许 2..32 位，字符集支持中文汉字、小写字母、数字、`_`、`-`）；Hub 在 `message.send` 结合房间启用成员名单做中文无空格前缀匹配（如 `@小林帮我看下接口` 可精准唤醒 `@小林`）。
 >
 > **v6.7 说明**：简化添加本机 Agent 流程：`/multiplayer/ws` 下行 `registry.snapshot` 附带可选 `localWorkspaces?: LocalWorkspaceSummary[]`，上行新增 `registry.list_workspaces` 查询本机 `workspaceRegistry` 与已绑定工作区目录，供前端自动预选目录与生成可用 `@handle`。
@@ -182,6 +184,8 @@ CREATE TABLE threads (
   created_at               INTEGER NOT NULL
 ) STRICT;
 
+CREATE UNIQUE INDEX uq_threads_root_message ON threads(root_message_id) WHERE root_message_id IS NOT NULL;
+
 CREATE TABLE messages (
   message_id               TEXT PRIMARY KEY,
   seq                      INTEGER NOT NULL UNIQUE,          -- 等于本次写入的 event_log.seq
@@ -247,8 +251,9 @@ CREATE TABLE pending_wakes (
   wake_id                  TEXT PRIMARY KEY,
   target_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
   trigger_seq              INTEGER NOT NULL,
+  trigger_message_id       TEXT,
   hop                      INTEGER NOT NULL,
-  reason                   TEXT NOT NULL CHECK (reason IN ('mention', 'task_assigned', 'handoff', 'review_requested', 'changes_requested')),
+  reason                   TEXT NOT NULL CHECK (reason IN ('mention', 'thread_reply', 'task_assigned', 'handoff', 'review_requested', 'changes_requested')),
   channel_id               TEXT NOT NULL,
   thread_id                TEXT,
   task_id                  TEXT,
@@ -548,8 +553,9 @@ type DomainEvent =
 interface WakeView {
   wakeId: string
   targetActorId: ActorId
-  reason: 'mention' | 'task_assigned' | 'handoff' | 'review_requested' | 'changes_requested'
+  reason: 'mention' | 'thread_reply' | 'task_assigned' | 'handoff' | 'review_requested' | 'changes_requested'
   triggerSeq: number
+  triggerMessageId?: MessageId
   hop: number
   channelId: ChannelId
   threadId?: ThreadId

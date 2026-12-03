@@ -386,6 +386,7 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
 
   it('runs end-to-end dual-node collaboration: coalesced wakeup, writeScopes + waiting_local_approval, handoff to @a2-qa, and synchronous wait_agent steer', async () => {
     let b1TurnStep = 0
+    let b1RepliedToFe = false
     let a2TurnStep = 0
     let a1TurnStep = 0
     let createdTaskId = ''
@@ -459,7 +460,8 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
         // Phase 2: `@a1-fe` asked `@b1-api` a question while waiting in `wait_agent`
         if (lastMsgText.includes('what response field did you return for /pay?') && b1TurnStep >= 6) {
           b1TurnStep++
-          if (b1TurnStep === 7) {
+          if (!b1RepliedToFe) {
+            b1RepliedToFe = true
             return toolCallChunks([
               {
                 id: 'b1_reply_fe',

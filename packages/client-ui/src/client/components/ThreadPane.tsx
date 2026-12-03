@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Button, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Button, MenuSurface, StateDot, Tag, useDismissOnOutsidePointer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   ActorView,
   AgentActivityState,
@@ -10,7 +10,31 @@ import type {
   ThreadView,
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
+import { activityToDotState, actorAvatarLabel } from '../styles.js'
+import { analyzeThreadWakeState } from '../thread-utils.js'
 import { MessageContent } from './MessageContent.js'
+
+const MENTION_TRIGGER_RE = /(?:^|\s)@([a-zA-Z0-9\u3400-\u9fff\uf900-\ufaff_-]{0,31})$/
+
+function formatThreadActivityLabel(
+  act: AgentActivityState,
+  actor: ActorView | undefined,
+  t: (k: OpenPalsLocaleKey) => string,
+): { readonly primary: string; readonly detail?: string } {
+  const handle = `@${actor?.handle ?? act.actorId}`
+  switch (act.phase) {
+    case 'waiting_local_approval':
+      return { primary: `${handle} · ${t('activityWaitingApproval')}`, ...(act.detail ? { detail: act.detail } : {}) }
+    case 'running_tool':
+      return { primary: `${handle} · ${t('activityRunningTool')}`, ...(act.detail ? { detail: act.detail } : {}) }
+    case 'thinking':
+      return { primary: `${handle} · ${t('activityThinking')}` }
+    case 'budget_paused':
+      return { primary: `${handle} · ${t('activityBudgetPaused')}` }
+    case 'idle':
+      return { primary: '' }
+  }
+}
 
 export function ThreadPane(props: {
   readonly thread?: ThreadView
@@ -20,7 +44,7 @@ export function ThreadPane(props: {
   readonly activities: readonly AgentActivityState[]
   readonly actors: readonly ActorView[]
   readonly online: boolean
-  readonly onReply: (bodyMd: string) => Promise<void>
+  readonly onReply: (bodyMd: string, opts?: { readonly suppressImplicitWake?: boolean }) => Promise<void>
   readonly onToggleStatus?: (next: ThreadStatus) => Promise<void>
   readonly onSelectTask?: (taskId: TaskId) => void
   readonly onClose: () => void
@@ -28,6 +52,20 @@ export function ThreadPane(props: {
 }) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  const [mutedAutoWake, setMutedAutoWake] = useState(false)
+  const [mentionMenuOpen, setMentionMenuOpen] = useState(false)
+  const [mentionFilter, setMentionFilter] = useState('')
+  const [mentionIdx, setMentionIdx] = useState(0)
+
+  const composerWrapRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  useDismissOnOutsidePointer(composerWrapRef, mentionMenuOpen, setMentionMenuOpen)
+
+  const threadKey = props.thread?.threadId ?? props.draftRootMessage?.messageId ?? ''
+  useEffect(() => {
+    setMutedAutoWake(false)
+    setMentionMenuOpen(false)
+  }, [threadKey])
 
   const actorMap = new Map(props.actors.map(a => [a.actorId, a]))
   const rootMsg = props.thread?.rootMessageId
@@ -54,7 +92,7 @@ export function ThreadPane(props: {
       || referencedTaskIds.has(tk.taskId),
   )
 
-  // Detect any thread-involved agent currently in `budget_paused`
+  // Detect all actors involved in this thread for live activity & budget_paused filtering
   const threadActorIds = new Set<string>()
   for (const m of [rootMsg, ...replyMsgs]) {
     if (!m) continue
@@ -64,17 +102,83 @@ export function ThreadPane(props: {
       if (target) threadActorIds.add(target.actorId)
     }
   }
+
+  const liveActivities = props.activities.filter(
+    act =>
+      (act.phase === 'thinking' || act.phase === 'running_tool' || act.phase === 'waiting_local_approval')
+      && (act.threadId === props.thread?.threadId || threadActorIds.has(act.actorId)),
+  )
+
   const budgetPausedActivities = props.activities.filter(
     act => act.phase === 'budget_paused' && (act.threadId === props.thread?.threadId || threadActorIds.has(act.actorId)),
   )
+
+  const wakeHint = useMemo(
+    () =>
+      analyzeThreadWakeState({
+        ...(rootMsg ? { rootMsg } : {}),
+        replyMsgs,
+        actors: props.actors,
+        draft,
+      }),
+    [rootMsg, replyMsgs, props.actors, draft],
+  )
+
+  const mentionCandidates = useMemo(() => {
+    const enabled = props.actors.filter(a => a.enabled)
+    const sorted = [...enabled].sort((a, b) => {
+      if (a.kind !== 'human' && b.kind === 'human') return -1
+      if (a.kind === 'human' && b.kind !== 'human') return 1
+      return a.handle.localeCompare(b.handle)
+    })
+    const q = mentionFilter.trim().toLowerCase()
+    return q
+      ? sorted.filter(a => a.handle.toLowerCase().includes(q) || a.displayName.toLowerCase().includes(q))
+      : sorted
+  }, [props.actors, mentionFilter])
+
+  const handleDraftChange = (val: string, caret: number) => {
+    setDraft(val)
+    const prefix = val.slice(0, caret)
+    const match = MENTION_TRIGGER_RE.exec(prefix)
+    if (match) {
+      setMentionFilter(match[1] ?? '')
+      setMentionMenuOpen(true)
+      setMentionIdx(0)
+    } else {
+      setMentionMenuOpen(false)
+    }
+  }
+
+  const insertMention = (handle: string) => {
+    const el = inputRef.current
+    const pos = el?.selectionStart ?? draft.length
+    const prefix = draft.slice(0, pos)
+    const suffix = draft.slice(pos)
+    const match = MENTION_TRIGGER_RE.exec(prefix)
+    let nextDraft: string
+    if (match) {
+      const replaceStart = pos - (match[1]?.length ?? 0) - 1
+      nextDraft = `${draft.slice(0, replaceStart)}@${handle} ${suffix}`
+    } else {
+      nextDraft = `${draft}${draft.endsWith(' ') || draft === '' ? '' : ' '}@${handle} `
+    }
+    setDraft(nextDraft)
+    setMentionMenuOpen(false)
+    setMentionFilter('')
+    queueMicrotask(() => el?.focus())
+  }
 
   const submit = async () => {
     const text = draft.trim()
     if (!text || sending || !props.online) return
     setSending(true)
     try {
-      await props.onReply(text)
+      const suppressImplicitWake = wakeHint.mode === 'single_auto_wake' && mutedAutoWake
+      await props.onReply(text, suppressImplicitWake ? { suppressImplicitWake: true } : undefined)
       setDraft('')
+      setMutedAutoWake(false)
+      setMentionMenuOpen(false)
     } finally {
       setSending(false)
     }
@@ -83,6 +187,11 @@ export function ThreadPane(props: {
   const rawTopic = props.thread?.title?.trim() || rootMsg?.bodyMd.split('\n')[0]?.slice(0, 18) || ''
   const headerTitle = rawTopic ? `${props.t('threadTitle')} · ${rawTopic}` : props.t('threadTitle')
   const rootSender = rootMsg ? actorMap.get(rootMsg.senderActorId) : undefined
+
+  const composerPlaceholder =
+    wakeHint.mode === 'single_auto_wake' && !mutedAutoWake
+      ? `${props.t('threadAutoWakePlaceholderPrefix')} @${wakeHint.targetAgent.handle}…`
+      : props.t('threadComposerPlaceholder')
 
   return (
     <section
@@ -155,24 +264,23 @@ export function ThreadPane(props: {
           padding: '12px 14px',
           display: 'flex',
           flexDirection: 'column',
-          gap: '12px',
+          gap: '10px',
         }}
       >
         {/* Root Message Summary Card */}
         {rootMsg && (
           <div
             style={{
-              padding: '10px',
+              padding: '9px 10px',
               borderRadius: 'var(--dsw-radius-md, 12px)',
               border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
-              background: 'var(--dsw-alias-card-fill)',
+              background: 'var(--dsw-alias-bg-module-platform)',
               display: 'flex',
               flexDirection: 'column',
               gap: '4px',
             }}
           >
             <div
-              className="mp-mono"
               style={{
                 fontSize: '11px',
                 lineHeight: '16px',
@@ -214,7 +322,6 @@ export function ThreadPane(props: {
                 {props.t('threadHandoffBadge')}
               </span>
               <span
-                className="mp-mono"
                 style={{
                   fontSize: '11px',
                   fontWeight: 500,
@@ -239,7 +346,7 @@ export function ThreadPane(props: {
             <div
               key={m.messageId}
               style={{
-                padding: '10px',
+                padding: '9px 10px',
                 borderRadius: 'var(--dsw-radius-md, 12px)',
                 border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
                 background: 'var(--dsw-alias-card-fill)',
@@ -250,7 +357,6 @@ export function ThreadPane(props: {
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span
-                  className="mp-mono"
                   style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)' }}
                 >
                   @{sender?.handle ?? m.senderActorId}
@@ -264,6 +370,61 @@ export function ThreadPane(props: {
               <div style={{ color: 'var(--dsw-alias-label-secondary)' }}>
                 <MessageContent bodyMd={m.bodyMd} blocks={m.blocks} onSelectTask={props.onSelectTask} />
               </div>
+            </div>
+          )
+        })}
+
+        {/* In-Thread Live Activity Strip (Figma Screen 5 / Phase 2) */}
+        {liveActivities.map((act) => {
+          const ag = actorMap.get(act.actorId)
+          const label = formatThreadActivityLabel(act, ag, props.t)
+          if (!label.primary) return null
+          const isWarn = act.phase === 'waiting_local_approval'
+          return (
+            <div
+              key={`act-${act.actorId}`}
+              data-testid={`thread-activity-${act.actorId}`}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 'var(--dsw-radius-md, 12px)',
+                border: `0.5px solid ${isWarn ? 'var(--dsw-alias-state-warning-primary)' : 'var(--dsw-alias-state-business-primary)'}`,
+                background: isWarn
+                  ? 'var(--dsw-alias-state-warning-tertiary)'
+                  : 'var(--dsw-alias-state-business-tertiary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '7px',
+              }}
+            >
+              <StateDot state={activityToDotState(act.phase)} size={7} />
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 500,
+                  color: isWarn
+                    ? 'var(--dsw-alias-state-warning-primary)'
+                    : 'var(--dsw-alias-state-business-primary)',
+                  flexShrink: 0,
+                }}
+              >
+                {label.primary}
+              </span>
+              {label.detail && (
+                <span
+                  className="mp-mono"
+                  style={{
+                    fontSize: '11px',
+                    color: 'var(--dsw-alias-label-secondary)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    minWidth: 0,
+                    flex: 1,
+                  }}
+                >
+                  {label.detail}
+                </span>
+              )}
             </div>
           )
         })}
@@ -287,7 +448,6 @@ export function ThreadPane(props: {
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <StateDot state="error" size={8} />
                 <span
-                  className="mp-mono"
                   style={{ fontSize: '11px', fontWeight: 500, color: 'var(--dsw-alias-state-error-primary)' }}
                 >
                   @{ag?.handle ?? act.actorId} · budget_paused
@@ -301,17 +461,243 @@ export function ThreadPane(props: {
         })}
       </div>
 
-      {/* Bottom R20 Floating Reply Composer */}
-      <div style={{ padding: '6px 14px 14px' }}>
+      {/* Bottom Composer Area: Narrow @ Mention Popover + Wake Hint / Quick Mentions + R20 Input */}
+      <div ref={composerWrapRef} style={{ position: 'relative', padding: '6px 14px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {/* Narrow @ Mention Autocomplete Popover (Figma Screen 5 Pane C) */}
+        {mentionMenuOpen && mentionCandidates.length > 0 && (
+          <div
+            data-testid="thread-mention-menu"
+            style={{
+              position: 'absolute',
+              left: '14px',
+              right: '14px',
+              bottom: '100%',
+              marginBottom: '6px',
+              zIndex: 30,
+            }}
+          >
+            <MenuSurface style={{ padding: '6px 4px 4px', maxHeight: '210px', overflowY: 'auto' }}>
+              <div
+                style={{
+                  padding: '2px 8px 4px',
+                  fontSize: '10px',
+                  lineHeight: '14px',
+                  color: 'var(--dsw-alias-label-caption)',
+                }}
+              >
+                {props.t('threadMentionHeader')}
+              </div>
+              {mentionCandidates.map((actor, idx) => {
+                const isAgent = actor.kind !== 'human'
+                const isSelected = idx === mentionIdx
+                return (
+                  <button
+                    key={actor.actorId}
+                    type="button"
+                    data-testid={`thread-mention-option-${actor.handle}`}
+                    onMouseEnter={() => setMentionIdx(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      insertMention(actor.handle)
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '6px 8px',
+                      border: 'none',
+                      borderRadius: 'var(--dsw-radius-md, 12px)',
+                      background: isSelected ? 'var(--dsw-alias-bg-hover)' : 'transparent',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      fontFamily: 'var(--dsw-font-family)',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: '22px',
+                        height: '22px',
+                        borderRadius: '999px',
+                        flexShrink: 0,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '10px',
+                        fontWeight: 500,
+                        background: isAgent
+                          ? 'var(--dsw-alias-state-business-tertiary)'
+                          : 'var(--dsw-alias-button-primary-fill)',
+                        color: isAgent
+                          ? 'var(--dsw-alias-state-business-primary)'
+                          : 'var(--dsw-alias-label-primary-foreground)',
+                        border: isAgent ? '0.5px solid var(--dsw-alias-state-business-primary)' : 'none',
+                      }}
+                    >
+                      {actorAvatarLabel(actor.handle, actor.kind)}
+                    </span>
+                    <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--dsw-alias-label-primary)', flexShrink: 0 }}>
+                      @{actor.handle}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        color: 'var(--dsw-alias-label-tertiary)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        flex: 1,
+                        minWidth: 0,
+                      }}
+                    >
+                      {isAgent ? (actor.roleSummary || 'Agent') : props.t('roleMember')}
+                    </span>
+                  </button>
+                )
+              })}
+            </MenuSurface>
+          </div>
+        )}
+
+        {/* Single-Agent Auto-Wake Hint Chip (Active / Muted) */}
+        {props.online && wakeHint.mode === 'single_auto_wake' && (
+          <div
+            data-testid="thread-autowake-chip"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 8px 5px 10px',
+              borderRadius: 'var(--dsw-radius-sm, 8px)',
+              background: mutedAutoWake
+                ? 'var(--dsw-alias-bg-module-platform)'
+                : 'var(--dsw-alias-state-business-tertiary)',
+              fontSize: '11px',
+              lineHeight: '16px',
+            }}
+          >
+            {!mutedAutoWake && (
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '999px',
+                  flexShrink: 0,
+                  background: 'var(--dsw-alias-state-business-primary)',
+                }}
+              />
+            )}
+            <span
+              style={{
+                flex: 1,
+                minWidth: 0,
+                fontWeight: mutedAutoWake ? 400 : 500,
+                color: mutedAutoWake
+                  ? 'var(--dsw-alias-label-tertiary)'
+                  : 'var(--dsw-alias-state-business-primary)',
+              }}
+            >
+              {mutedAutoWake
+                ? `${props.t('threadAutoWakeMuted')} @${wakeHint.targetAgent.handle}`
+                : `${props.t('threadAutoWakeHint')} @${wakeHint.targetAgent.handle}`}
+            </span>
+            <button
+              type="button"
+              data-testid="thread-autowake-toggle"
+              onClick={() => setMutedAutoWake(prev => !prev)}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                padding: '0 2px',
+                cursor: 'pointer',
+                fontFamily: 'var(--dsw-font-family)',
+                fontSize: '11px',
+                fontWeight: mutedAutoWake ? 500 : 400,
+                color: mutedAutoWake
+                  ? 'var(--dsw-alias-state-business-primary)'
+                  : 'var(--dsw-alias-label-tertiary)',
+              }}
+            >
+              {mutedAutoWake ? props.t('threadAutoWakeRestore') : `× ${props.t('threadAutoWakeMuteBtn')}`}
+            </button>
+          </div>
+        )}
+
+        {/* Multi-Agent Quick Mention Bar */}
+        {props.online && wakeHint.mode === 'multi_agent' && (
+          <div
+            data-testid="thread-quick-mentions"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '6px',
+              fontSize: '11px',
+              lineHeight: '16px',
+            }}
+          >
+            <span style={{ color: 'var(--dsw-alias-label-tertiary)' }}>
+              {props.t('threadQuickMentionPrefix')}
+            </span>
+            {wakeHint.participantAgents.map(ag => (
+              <button
+                key={ag.actorId}
+                type="button"
+                data-testid={`thread-quick-mention-${ag.handle}`}
+                onClick={() => insertMention(ag.handle)}
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: '999px',
+                  border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+                  background: 'var(--dsw-alias-bg-module-platform)',
+                  color: 'var(--dsw-alias-label-primary)',
+                  cursor: 'pointer',
+                  fontFamily: 'var(--dsw-font-family)',
+                  fontSize: '11px',
+                  lineHeight: '16px',
+                }}
+              >
+                @{ag.handle}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Bottom R20 Floating Reply Composer */}
         <div className="mp-thread-composer-card">
           <input
+            ref={inputRef}
             type="text"
             data-testid="thread-composer-input"
             value={draft}
             disabled={!props.online || sending}
-            placeholder={props.t('threadComposerPlaceholder')}
-            onChange={e => setDraft(e.target.value)}
+            placeholder={composerPlaceholder}
+            onChange={e => handleDraftChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if (mentionMenuOpen && mentionCandidates.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setMentionIdx(i => (i + 1) % mentionCandidates.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setMentionIdx(i => (i - 1 + mentionCandidates.length) % mentionCandidates.length)
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault()
+                  const picked = mentionCandidates[mentionIdx]
+                  if (picked) insertMention(picked.handle)
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setMentionMenuOpen(false)
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 void submit()

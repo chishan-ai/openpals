@@ -143,8 +143,9 @@ CREATE TABLE IF NOT EXISTS pending_wakes (
   wake_id                  TEXT PRIMARY KEY,
   target_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
   trigger_seq              INTEGER NOT NULL,
+  trigger_message_id       TEXT,
   hop                      INTEGER NOT NULL,
-  reason                   TEXT NOT NULL CHECK (reason IN ('mention', 'task_assigned', 'handoff', 'review_requested', 'changes_requested')),
+  reason                   TEXT NOT NULL CHECK (reason IN ('mention', 'thread_reply', 'task_assigned', 'handoff', 'review_requested', 'changes_requested')),
   channel_id               TEXT NOT NULL,
   thread_id                TEXT,
   task_id                  TEXT,
@@ -243,12 +244,116 @@ export function pruneHubRetention(
 }
 
 /**
+ * Idempotent schema migration for existing Hub SQLite databases (L1 v6.9):
+ * 1. Deduplicate any legacy threads sharing the same `root_message_id`, then enforce `uq_threads_root_message`.
+ * 2. Upgrade `pending_wakes` with `trigger_message_id` and `'thread_reply'` reason when opened on an older DB.
+ */
+export function migrateHubSchema(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const dupRoots = db.prepare(`
+      SELECT root_message_id
+      FROM threads
+      WHERE root_message_id IS NOT NULL
+      GROUP BY root_message_id
+      HAVING COUNT(*) > 1
+    `).all() as { root_message_id: string }[]
+
+    for (const { root_message_id: rootId } of dupRoots) {
+      const rows = db.prepare(`
+        SELECT thread_id, last_message_at
+        FROM threads
+        WHERE root_message_id = ?
+        ORDER BY created_at ASC, thread_id ASC
+      `).all(rootId) as { thread_id: string; last_message_at: number }[]
+      const canonical = rows[0]
+      if (!canonical) continue
+      let maxLastAt = canonical.last_message_at
+      for (const dup of rows.slice(1)) {
+        if (dup.last_message_at > maxLastAt) maxLastAt = dup.last_message_at
+        db.prepare('UPDATE messages SET thread_id = ? WHERE thread_id = ?').run(canonical.thread_id, dup.thread_id)
+        db.prepare('UPDATE tasks SET source_thread_id = ? WHERE source_thread_id = ?').run(canonical.thread_id, dup.thread_id)
+        db.prepare('UPDATE pending_wakes SET thread_id = ? WHERE thread_id = ?').run(canonical.thread_id, dup.thread_id)
+        db.prepare('DELETE FROM threads WHERE thread_id = ?').run(dup.thread_id)
+      }
+      db.prepare('UPDATE threads SET last_message_at = ? WHERE thread_id = ?').run(maxLastAt, canonical.thread_id)
+    }
+
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_threads_root_message
+      ON threads(root_message_id)
+      WHERE root_message_id IS NOT NULL;
+    `)
+
+    const wakeCols = db.prepare('PRAGMA table_info(pending_wakes)').all() as { name: string }[]
+    const hasTriggerMsgId = wakeCols.some(c => c.name === 'trigger_message_id')
+    const wakeTableRow = db.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pending_wakes'",
+    ).get() as { sql?: string } | undefined
+    const hasThreadReplyCheck = Boolean(wakeTableRow?.sql?.includes("'thread_reply'"))
+
+    if (!hasTriggerMsgId || !hasThreadReplyCheck) {
+      db.exec(`
+        CREATE TABLE pending_wakes_v69 (
+          wake_id                  TEXT PRIMARY KEY,
+          target_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
+          trigger_seq              INTEGER NOT NULL,
+          trigger_message_id       TEXT,
+          hop                      INTEGER NOT NULL,
+          reason                   TEXT NOT NULL CHECK (reason IN ('mention', 'thread_reply', 'task_assigned', 'handoff', 'review_requested', 'changes_requested')),
+          channel_id               TEXT NOT NULL,
+          thread_id                TEXT,
+          task_id                  TEXT,
+          sender_actor_id          TEXT NOT NULL REFERENCES actors(actor_id),
+          created_at               INTEGER NOT NULL,
+          acked_at                 INTEGER
+        ) STRICT;
+      `)
+      if (hasTriggerMsgId) {
+        db.exec(`
+          INSERT INTO pending_wakes_v69 (
+            wake_id, target_actor_id, trigger_seq, trigger_message_id, hop, reason,
+            channel_id, thread_id, task_id, sender_actor_id, created_at, acked_at
+          )
+          SELECT
+            wake_id, target_actor_id, trigger_seq, trigger_message_id, hop, reason,
+            channel_id, thread_id, task_id, sender_actor_id, created_at, acked_at
+          FROM pending_wakes;
+        `)
+      } else {
+        db.exec(`
+          INSERT INTO pending_wakes_v69 (
+            wake_id, target_actor_id, trigger_seq, trigger_message_id, hop, reason,
+            channel_id, thread_id, task_id, sender_actor_id, created_at, acked_at
+          )
+          SELECT
+            wake_id, target_actor_id, trigger_seq, NULL, hop, reason,
+            channel_id, thread_id, task_id, sender_actor_id, created_at, acked_at
+          FROM pending_wakes;
+        `)
+      }
+      db.exec(`
+        DROP TABLE pending_wakes;
+        ALTER TABLE pending_wakes_v69 RENAME TO pending_wakes;
+        CREATE INDEX IF NOT EXISTS idx_pending_wakes_open ON pending_wakes(target_actor_id, trigger_seq) WHERE acked_at IS NULL;
+      `)
+    }
+
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
+/**
  * Run L1 §3.2 schema creation and verify Chinese trigram FTS5 + special-char escaping (T0 V4).
  */
 export function verifyHubSchema(dbPath: string): { ok: boolean; ftsHits: number } {
   const db = new DatabaseSync(dbPath)
   try {
     db.exec(HUB_SCHEMA_SQL)
+    migrateHubSchema(db)
     const existing = db.prepare('SELECT id FROM room_meta WHERE id = 1').get()
     if (!existing) {
       const now = Date.now()
