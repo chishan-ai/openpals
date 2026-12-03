@@ -8,6 +8,7 @@
 | [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.6 | Identifiers, storage schema, handshake and relay protocol, sync, domain events, task states, agent identity and wakeup |
 | [L2 interfaces](design/L2-interfaces.md) | v3.8 | Module signatures, room tool schemas, console UI components, P0 plan |
 | [Development plan](design/development-plan.md) | v1.2 | P1/P2 scope cut, P0 stub retirement schedule, M0–M7 milestones, and test DoD |
+| [Workspace & lifecycle (RFC)](design/workspace-and-lifecycle.md) | Draft | Four-layer decoupling (Room / LocalRepoMount / Agent Identity / Task Worktree), in-room approval & execution drawer |
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 

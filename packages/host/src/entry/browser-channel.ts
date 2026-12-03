@@ -19,6 +19,7 @@ interface ClientConnState {
   readonly ws: WebSocket
   activeRoomId: RoomId | null
   unsubActiveRoom: (() => void) | undefined
+  readonly streamUnsubs: Map<string, () => void>
 }
 
 function isLoopbackRemoteAddress(addr: string | undefined): boolean {
@@ -62,6 +63,9 @@ export class BrowserChannel {
   private prevRoomSummaries = new Map<RoomId, LocalRoomSummary>()
   private readonly offRooms: () => void
   private readonly offBindings: () => void
+  private readonly offMounts: () => void
+  private readonly offExecutions: () => void
+  private offApprovals: (() => void) | undefined
   private closed = false
 
   constructor(private readonly manager: RoomManager) {
@@ -117,6 +121,22 @@ export class BrowserChannel {
         bindings: [...nextBindings],
       })
     })
+
+    this.offMounts = manager.mounts.subscribe((nextMounts) => {
+      if (this.closed) return
+      this.broadcast({
+        kind: 'mounts.updated',
+        mounts: [...nextMounts],
+      })
+    })
+
+    this.offExecutions = manager.executions.subscribe((nextExecutions) => {
+      if (this.closed) return
+      this.broadcast({
+        kind: 'executions.updated',
+        executions: [...nextExecutions],
+      })
+    })
   }
 
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, peer: unknown): void {
@@ -145,8 +165,10 @@ export class BrowserChannel {
       ws,
       activeRoomId: null,
       unsubActiveRoom: undefined,
+      streamUnsubs: new Map(),
     }
     this.clients.add(state)
+    this.syncApprovalSubscription()
 
     this.send(ws, {
       kind: 'registry.snapshot',
@@ -154,6 +176,9 @@ export class BrowserChannel {
       rooms: [...this.manager.rooms.current],
       bindings: [...this.manager.bindings.current],
       localWorkspaces: this.manager.listLocalWorkspaces(),
+      mounts: [...this.manager.mounts.current],
+      executions: [...this.manager.executions.current],
+      approvals: this.manager.listPendingApprovals(),
     })
     void this.manager.listAgentPresets().then((agentPresets) => {
       if (this.closed || !this.clients.has(state)) return
@@ -164,6 +189,9 @@ export class BrowserChannel {
         bindings: [...this.manager.bindings.current],
         localWorkspaces: this.manager.listLocalWorkspaces(),
         agentPresets,
+        mounts: [...this.manager.mounts.current],
+        executions: [...this.manager.executions.current],
+        approvals: this.manager.listPendingApprovals(),
       })
     })
 
@@ -205,6 +233,10 @@ export class BrowserChannel {
     this.closed = true
     this.offRooms()
     this.offBindings()
+    this.offMounts()
+    this.offExecutions()
+    this.offApprovals?.()
+    this.offApprovals = undefined
     for (const state of [...this.clients]) {
       this.detach(state)
       try {
@@ -221,6 +253,27 @@ export class BrowserChannel {
     state.unsubActiveRoom?.()
     state.unsubActiveRoom = undefined
     state.activeRoomId = null
+    for (const unsub of state.streamUnsubs.values()) {
+      unsub()
+    }
+    state.streamUnsubs.clear()
+    this.syncApprovalSubscription()
+  }
+
+  private syncApprovalSubscription(): void {
+    if (this.clients.size > 0 && !this.offApprovals && !this.closed) {
+      this.offApprovals = this.manager.subscribeApprovals((ev) => {
+        if (this.closed) return
+        if (ev.kind === 'requested') {
+          this.broadcast({ kind: 'approval.requested', approval: ev.approval })
+        } else {
+          this.broadcast({ kind: 'approval.resolved', approvalId: ev.approvalId, decision: ev.decision })
+        }
+      })
+    } else if (this.clients.size === 0 && this.offApprovals) {
+      this.offApprovals()
+      this.offApprovals = undefined
+    }
   }
 
   private async handleUpstream(state: ClientConnState, frame: BrowserUpstreamFrame): Promise<void> {
@@ -434,6 +487,83 @@ export class BrowserChannel {
           workspaces: this.manager.listLocalWorkspaces(),
         }))
         return
+
+      case 'mount.upsert':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          const mount = this.manager.upsertRepoMount({
+            roomId: frame.roomId,
+            repoKey: frame.repoKey,
+            localPath: frame.localPath,
+            ...(frame.isolationMode === undefined ? {} : { isolationMode: frame.isolationMode }),
+            ...(frame.setupCommand === undefined ? {} : { setupCommand: frame.setupCommand }),
+            ...(frame.copyFiles === undefined ? {} : { copyFiles: frame.copyFiles }),
+            ...(frame.allowLobbyWrite === undefined ? {} : { allowLobbyWrite: frame.allowLobbyWrite }),
+          })
+          return { mount }
+        })
+        return
+
+      case 'mount.remove':
+        await this.replyRegistry(ws, frame.reqId, async () => ({
+          removed: this.manager.removeRepoMount(frame.roomId, frame.repoKey),
+        }))
+        return
+
+      case 'approval.decide':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          const resolved = this.manager.resolveApproval(frame.approvalId, frame.decision, frame.reason)
+          if (!resolved) throw new Error(`Pending approval "${frame.approvalId}" not found or already resolved`)
+          return { resolved: true }
+        })
+        return
+
+      case 'execution.stop_turn':
+        await this.replyRegistry(ws, frame.reqId, async () => ({
+          stopped: this.manager.stopExecutionTurn(frame.runId),
+        }))
+        return
+
+      case 'execution.reset_session':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          const run = this.manager.resetExecutionSession(frame.runId)
+          if (!run) throw new Error(`Execution run "${frame.runId}" not found`)
+          return { run }
+        })
+        return
+
+      case 'execution.cleanup_worktree':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          return await this.manager.cleanupExecutionWorktree(frame.runId, frame.force)
+        })
+        return
+
+      case 'execution.get_diff':
+        await this.replyRegistry(ws, frame.reqId, async () => {
+          return await this.manager.getExecutionDiff(frame.runId)
+        })
+        return
+
+      case 'execution.subscribe': {
+        if (state.streamUnsubs.has(frame.runId)) return
+        for (const ev of this.manager.getExecutionStreamHistory(frame.runId)) {
+          this.send(ws, { kind: 'execution.stream', runId: frame.runId, event: ev })
+        }
+        const unsub = this.manager.subscribeExecutionStream(frame.runId, (ev) => {
+          if (this.closed || !this.clients.has(state)) return
+          this.send(ws, { kind: 'execution.stream', runId: frame.runId, event: ev })
+        })
+        state.streamUnsubs.set(frame.runId, unsub)
+        return
+      }
+
+      case 'execution.unsubscribe': {
+        const unsub = state.streamUnsubs.get(frame.runId)
+        if (unsub) {
+          state.streamUnsubs.delete(frame.runId)
+          unsub()
+        }
+        return
+      }
     }
   }
 

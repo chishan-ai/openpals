@@ -353,7 +353,7 @@ describe('P0 Technical Verification Suite (V2, V4, V5, V6, V7, V8, V9)', () => {
     const agent1 = boot1.ctx.agents.get(sessionId)!
     expect(foldSessionTitle(agent1.session.snapshotEvents())?.title).toBe('[Room] @test-agent')
     const wsList = boot1.ctx.workspaceRegistry.list()
-    expect(wsList.some(w => w.sessions.includes(sessionId))).toBe(true)
+    expect(wsList.some(w => w.sessions.includes(sessionId))).toBe(false)
     await boot1.ctx.sessions.flush(agent1.session)
     await boot1.ctx.fiber.dispose()
     activeContexts.pop()

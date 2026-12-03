@@ -1,8 +1,9 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { join, normalize, resolve } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { dirname, join, normalize, resolve } from 'node:path'
 import {
   ActorIdSchema,
   HandleSchema,
+  RepoKeySchema,
   RoomIdSchema,
   type ActorId,
   type Handle,
@@ -21,6 +22,8 @@ const PersistedBindingEntrySchema = z.object({
   sessionId: z.string().min(1).max(200),
   workspacePath: z.string().min(1).max(1024),
   agentPreset: z.string().min(1).max(120).optional(),
+  allowedRepoKeys: z.array(RepoKeySchema).optional(),
+  memoryFilePath: z.string().min(1).max(1024).optional(),
   dailyTokenLimit: z.number().int().positive().optional(),
   tokensUsedToday: z.number().int().nonnegative().default(0),
   budgetDayUtc: z.string().max(16).default(''),
@@ -28,7 +31,7 @@ const PersistedBindingEntrySchema = z.object({
 export type PersistedAgentBinding = z.infer<typeof PersistedBindingEntrySchema>
 
 const BindingsFileSchema = z.object({
-  v: z.literal(1),
+  v: z.union([z.literal(1), z.literal(2)]),
   bindings: z.array(PersistedBindingEntrySchema),
 })
 
@@ -60,13 +63,20 @@ export function buildReservedRoomSessionId(roomId: RoomId, actorId: ActorId): st
  */
 export class AgentBindingsStore {
   readonly path: string
+  readonly baseDir: string
   private readonly byKey = new Map<string, PersistedAgentBinding>()
   private readonly bySessionId = new Map<string, PersistedAgentBinding>()
 
   constructor(baseDir: string) {
+    this.baseDir = baseDir
     this.path = join(baseDir, 'bindings.json')
     const parsed = readJsonFile(this.path, BindingsFileSchema)
-    for (const item of parsed?.bindings ?? []) {
+    let migrated = parsed?.v === 1
+    for (const rawItem of parsed?.bindings ?? []) {
+      const item: PersistedAgentBinding = rawItem.memoryFilePath
+        ? rawItem
+        : { ...rawItem, memoryFilePath: this.defaultMemoryFilePath(rawItem.roomId, rawItem.actorId) }
+      if (!rawItem.memoryFilePath) migrated = true
       const key = bindingKey(item.roomId, item.actorId)
       const sessionOwner = this.bySessionId.get(item.sessionId)
       if (sessionOwner && bindingKey(sessionOwner.roomId, sessionOwner.actorId) !== key) {
@@ -77,6 +87,42 @@ export class AgentBindingsStore {
       this.byKey.set(key, item)
       this.bySessionId.set(item.sessionId, item)
     }
+    if (migrated && this.byKey.size > 0) {
+      this.persist()
+    }
+  }
+
+  defaultMemoryFilePath(roomId: RoomId, actorId: ActorId): string {
+    return join(this.baseDir, 'agents', roomId, actorId, 'MEMORY.md')
+  }
+
+  readMemory(roomId: RoomId, actorId: ActorId): string {
+    const item = this.byKey.get(bindingKey(roomId, actorId))
+    const filePath = item?.memoryFilePath ?? this.defaultMemoryFilePath(roomId, actorId)
+    if (!existsSync(filePath)) return ''
+    try {
+      return readFileSync(filePath, 'utf8').slice(0, 16_384).trim()
+    } catch {
+      return ''
+    }
+  }
+
+  ensureMemoryFile(roomId: RoomId, actorId: ActorId, handle?: string): string {
+    const item = this.byKey.get(bindingKey(roomId, actorId))
+    const filePath = item?.memoryFilePath ?? this.defaultMemoryFilePath(roomId, actorId)
+    if (!existsSync(filePath)) {
+      try {
+        mkdirSync(dirname(filePath), { recursive: true })
+        writeFileSync(
+          filePath,
+          `# Local Agent Memory (@${handle ?? item?.handle ?? actorId})\n\n<!-- Persistent notes preserved across session resets -->\n`,
+          { encoding: 'utf8', mode: 0o600 },
+        )
+      } catch {
+        // ignore fs error
+      }
+    }
+    return filePath
   }
 
   get(roomId: RoomId, actorId: ActorId): LocalAgentBinding | undefined {
@@ -132,6 +178,7 @@ export class AgentBindingsStore {
       roleSummary: input.roleSummary,
       sessionId,
       workspacePath: resolve(input.workspacePath),
+      memoryFilePath: prev?.memoryFilePath ?? this.defaultMemoryFilePath(input.roomId, input.actorId),
       ...(input.agentPreset === undefined ? {} : { agentPreset: input.agentPreset }),
       ...(input.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: input.dailyTokenLimit }),
       tokensUsedToday: prev?.tokensUsedToday ?? 0,
@@ -143,6 +190,7 @@ export class AgentBindingsStore {
     }
     this.byKey.set(key, validated)
     this.bySessionId.set(validated.sessionId, validated)
+    this.ensureMemoryFile(validated.roomId, validated.actorId, validated.handle)
     this.persist()
     return this.toPublicView(validated, this.computeSharedCanonicalPaths())
   }
@@ -233,7 +281,7 @@ export class AgentBindingsStore {
 
   private persist(): void {
     atomicWriteJson(this.path, {
-      v: 1,
+      v: 2,
       bindings: [...this.byKey.values()],
     })
   }

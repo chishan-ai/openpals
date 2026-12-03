@@ -291,7 +291,7 @@ export function RoomSidebar(props: {
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {needsApproval ? props.t('approveLocalBtn') : props.t('openSessionBtn')}
+                        {needsApproval ? props.t('approveLocalBtn') : props.t('viewExecutionBtn')}
                       </button>
                     )}
                   </div>

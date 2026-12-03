@@ -1,6 +1,8 @@
 # `OpenPals` L2 设计（v3.10）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
+> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager` 及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)。
+>
 > **v3.10 说明**：融合 Figma 控制台设计规范（`RoomSwitcher`、`MessageContent`、`styles.ts`、`agentPresets`、`tokensUsedToday`、`registry.invite_status`、`publicKeyFp`）、中文 `@名字` 拟人化绑定（v3.9）以及 **OpenPals** 一键免费跨网隧道（`CloudflaredQuickTunnelManager` + `proxy-agent`）。
 >
 > **v3.9 说明**：承接 [L1 v6.8](L1-domain-and-protocol.md) 中文名字与交互优化：`BindAgentDialog`（4.2）将更显著的「Agent 名字」置于首项，支持中文及中英混排名字，默认从拟人化名字池（如 `小林`、`阿杰`、`知夏` / `alex`、`maya`）自动预填未占用名字并支持一键换名；界面中 Threads 中文术语统一对齐飞书风格「话题」（`回复话题` / `查看话题` / `话题`）。

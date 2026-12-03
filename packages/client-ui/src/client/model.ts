@@ -9,6 +9,7 @@ import {
   type ActorView,
   type AgentActivityState,
   type AgentPresetOption,
+  type ApprovalDecision,
   type BaselinePart,
   type BrowserUpstreamFrame,
   type ChannelId,
@@ -16,11 +17,15 @@ import {
   type CommandAction,
   type CommandResultFrame,
   type DomainEvent,
+  type ExecutionDiffSummary,
+  type ExecutionRunView,
+  type ExecutionStreamEvent,
   type Handle,
   type InviteMode,
   type InviteStatusView,
   type InviteTicketSummary,
   type LocalAgentBinding,
+  type LocalRepoMount,
   type LocalRoomSummary,
   type LocalWorkspaceSummary,
   type MemoryDocView,
@@ -29,7 +34,10 @@ import {
   type MessageView,
   type NodeId,
   type NodeView,
+  type PendingApprovalView,
   type PushFrame,
+  type RepoIsolationMode,
+  type RepoKey,
   type RoomId,
   type RoomMetaView,
   type SyncFrame,
@@ -49,7 +57,7 @@ export type DialogState =
   | { readonly kind: 'invite'; readonly roomId: RoomId; readonly latestInvite?: string }
   | { readonly kind: 'bind_agent'; readonly roomId: RoomId }
 
-export type InspectorTab = 'tasks' | 'members' | null
+export type InspectorTab = 'tasks' | 'members' | 'execution' | null
 
 export interface ActiveRoomViewState {
   readonly roomId: RoomId
@@ -73,6 +81,11 @@ export interface ClientRoomUiSnapshot {
   readonly localNodeId: NodeId | null
   readonly rooms: readonly LocalRoomSummary[]
   readonly bindings: readonly LocalAgentBinding[]
+  readonly mounts: readonly LocalRepoMount[]
+  readonly executions: readonly ExecutionRunView[]
+  readonly pendingApprovals: readonly PendingApprovalView[]
+  readonly selectedRunId: string | null
+  readonly streamByRunId: Readonly<Record<string, readonly ExecutionStreamEvent[]>>
   readonly localWorkspaces: readonly LocalWorkspaceSummary[]
   readonly agentPresets: readonly AgentPresetOption[]
   readonly inviteStatusByRoom: Readonly<Record<string, InviteStatusView>>
@@ -193,6 +206,11 @@ export class ClientRoomModel {
     localNodeId: null,
     rooms: [],
     bindings: [],
+    mounts: [],
+    executions: [],
+    pendingApprovals: [],
+    selectedRunId: null,
+    streamByRunId: {},
     localWorkspaces: [],
     agentPresets: DEFAULT_AGENT_PRESETS,
     inviteStatusByRoom: {},
@@ -291,6 +309,9 @@ export class ClientRoomModel {
 
   selectRoom(roomId: RoomId | null): void {
     if (this.snapshot.activeRoomId === roomId) return
+    if (this.snapshot.selectedRunId) {
+      this.sendRaw({ kind: 'execution.unsubscribe', runId: this.snapshot.selectedRunId })
+    }
     this.stagingParts = []
     this.stagingAtSeq = null
     const targetSummary = roomId ? this.snapshot.rooms.find(r => r.roomId === roomId) : undefined
@@ -303,6 +324,7 @@ export class ClientRoomModel {
       activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
       activeThreadId: null,
       draftThreadRootMessageId: null,
+      selectedRunId: null,
       activeRoom: roomId ? emptyActiveRoom(roomId) : null,
       searchQuery: '',
       searchResults: null,
@@ -369,7 +391,7 @@ export class ClientRoomModel {
     }
   }
 
-  openInspectorTab(tab: 'tasks' | 'members'): void {
+  openInspectorTab(tab: 'tasks' | 'members' | 'execution'): void {
     if (this.snapshot.inspectorTab === tab) return
     this.update({ inspectorTab: tab })
   }
@@ -769,6 +791,102 @@ export class ClientRoomModel {
     }
   }
 
+  selectExecutionRun(runId: string | null, openInspector = true): void {
+    const prev = this.snapshot.selectedRunId
+    if (prev && prev !== runId) {
+      this.sendRaw({ kind: 'execution.unsubscribe', runId: prev })
+    }
+    this.update({
+      selectedRunId: runId,
+      ...(openInspector && runId ? { inspectorTab: 'execution' } : {}),
+    })
+    if (runId && runId !== prev) {
+      this.sendRaw({ kind: 'execution.subscribe', runId })
+    }
+  }
+
+  async decideApproval(approvalId: string, decision: ApprovalDecision, reason?: string): Promise<void> {
+    await this.callRegistry({
+      kind: 'approval.decide',
+      approvalId,
+      decision,
+      ...(reason ? { reason } : {}),
+    })
+  }
+
+  async stopExecutionTurn(runId: string): Promise<boolean> {
+    const data = await this.callRegistry<{ stopped?: boolean }>({
+      kind: 'execution.stop_turn',
+      runId,
+    })
+    return Boolean(data?.stopped)
+  }
+
+  async resetExecutionSession(runId: string): Promise<ExecutionRunView | undefined> {
+    const data = await this.callRegistry<{ run?: ExecutionRunView }>({
+      kind: 'execution.reset_session',
+      runId,
+    })
+    const nextStream = { ...this.snapshot.streamByRunId }
+    delete nextStream[runId]
+    this.update({ streamByRunId: nextStream })
+    return data?.run
+  }
+
+  async cleanupExecutionWorktree(
+    runId: string,
+    force = false,
+  ): Promise<{ cleaned: boolean; dirty: boolean; reason?: string }> {
+    const data = await this.callRegistry<{ cleaned?: boolean; dirty?: boolean; reason?: string }>({
+      kind: 'execution.cleanup_worktree',
+      runId,
+      force,
+    })
+    return {
+      cleaned: Boolean(data?.cleaned),
+      dirty: Boolean(data?.dirty),
+      ...(data?.reason ? { reason: data.reason } : {}),
+    }
+  }
+
+  async getExecutionDiff(runId: string): Promise<ExecutionDiffSummary> {
+    return await this.callRegistry<ExecutionDiffSummary>({
+      kind: 'execution.get_diff',
+      runId,
+    })
+  }
+
+  async upsertRepoMount(input: {
+    roomId: RoomId
+    repoKey?: RepoKey
+    localPath: string
+    isolationMode?: RepoIsolationMode
+    setupCommand?: string
+    copyFiles?: string[]
+    allowLobbyWrite?: boolean
+  }): Promise<LocalRepoMount> {
+    const data = await this.callRegistry<{ mount: LocalRepoMount }>({
+      kind: 'mount.upsert',
+      roomId: input.roomId,
+      repoKey: input.repoKey ?? 'default',
+      localPath: input.localPath,
+      ...(input.isolationMode ? { isolationMode: input.isolationMode } : {}),
+      ...(input.setupCommand ? { setupCommand: input.setupCommand } : {}),
+      ...(input.copyFiles ? { copyFiles: input.copyFiles } : {}),
+      ...(input.allowLobbyWrite !== undefined ? { allowLobbyWrite: input.allowLobbyWrite } : {}),
+    })
+    return data.mount
+  }
+
+  async removeRepoMount(roomId: RoomId, repoKey: RepoKey): Promise<boolean> {
+    const data = await this.callRegistry<{ removed?: boolean }>({
+      kind: 'mount.remove',
+      roomId,
+      repoKey,
+    })
+    return Boolean(data?.removed)
+  }
+
   // ---------------------------------------------------------------------------
   // Downstream Frame Folding
   // ---------------------------------------------------------------------------
@@ -786,6 +904,9 @@ export class ClientRoomModel {
           ...(frame.localNodeId ? { localNodeId: frame.localNodeId } : {}),
           rooms: frame.rooms,
           bindings: frame.bindings,
+          ...(frame.mounts ? { mounts: frame.mounts } : {}),
+          ...(frame.executions ? { executions: frame.executions } : {}),
+          ...(frame.approvals ? { pendingApprovals: frame.approvals } : {}),
           ...(frame.localWorkspaces ? { localWorkspaces: frame.localWorkspaces } : {}),
           ...(frame.agentPresets && frame.agentPresets.length > 0 ? { agentPresets: frame.agentPresets } : {}),
           totalMentions,
@@ -795,6 +916,46 @@ export class ClientRoomModel {
         if (switched || nextActiveId !== null) {
           this.sendRaw({ kind: 'room.set_active', roomId: nextActiveId })
         }
+        return
+      }
+
+      case 'mounts.updated': {
+        this.update({ mounts: frame.mounts })
+        return
+      }
+
+      case 'executions.updated': {
+        this.update({ executions: frame.executions })
+        return
+      }
+
+      case 'approval.requested': {
+        const exists = this.snapshot.pendingApprovals.some(a => a.approvalId === frame.approval.approvalId)
+        if (!exists) {
+          this.update({
+            pendingApprovals: [...this.snapshot.pendingApprovals, frame.approval],
+          })
+        }
+        return
+      }
+
+      case 'approval.resolved': {
+        const next = this.snapshot.pendingApprovals.filter(a => a.approvalId !== frame.approvalId)
+        if (next.length !== this.snapshot.pendingApprovals.length) {
+          this.update({ pendingApprovals: next })
+        }
+        return
+      }
+
+      case 'execution.stream': {
+        const prevList = this.snapshot.streamByRunId[frame.runId] ?? []
+        const nextList = [...prevList, frame.event].slice(-120)
+        this.update({
+          streamByRunId: {
+            ...this.snapshot.streamByRunId,
+            [frame.runId]: nextList,
+          },
+        })
         return
       }
 

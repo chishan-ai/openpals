@@ -156,6 +156,113 @@ export const MessageViewSchema = z.object({
 })
 export type MessageView = z.infer<typeof MessageViewSchema>
 
+export const RepoKeySchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,47}$/)
+export type RepoKey = z.infer<typeof RepoKeySchema>
+
+export const ProjectRepoSpecSchema = z.object({
+  repoKey: RepoKeySchema,
+  displayName: z.string().min(1).max(120),
+  remoteUrl: z.string().min(1).max(1024).optional(),
+  defaultBaseBranch: z.string().min(1).max(128).default('main'),
+  createdAt: z.number().int().nonnegative(),
+})
+export type ProjectRepoSpec = z.infer<typeof ProjectRepoSpecSchema>
+
+export const RepoIsolationModeSchema = z.enum(['auto_worktree', 'direct_dir'])
+export type RepoIsolationMode = z.infer<typeof RepoIsolationModeSchema>
+
+export const LocalRepoMountSchema = z.object({
+  roomId: RoomIdSchema,
+  repoKey: RepoKeySchema,
+  localPath: z.string().min(1).max(1024),
+  vcsKind: z.enum(['git', 'plain_dir']),
+  isolationMode: RepoIsolationModeSchema,
+  worktreeRoot: z.string().min(1).max(1024).optional(),
+  setupCommand: z.string().max(1024).optional(),
+  copyFiles: z.array(z.string().min(1).max(256)).max(50).optional(),
+  allowLobbyWrite: z.boolean().optional(),
+  updatedAt: z.number().int().nonnegative(),
+})
+export type LocalRepoMount = z.infer<typeof LocalRepoMountSchema>
+
+export const ExecutionScopeSchema = z.enum(['lobby', 'task'])
+export type ExecutionScope = z.infer<typeof ExecutionScopeSchema>
+
+export const ExecutionStatusSchema = z.enum([
+  'provisioning',
+  'idle',
+  'running',
+  'waiting_approval',
+  'paused',
+  'archived',
+])
+export type ExecutionStatus = z.infer<typeof ExecutionStatusSchema>
+
+export const ExecutionRunViewSchema = z.object({
+  runId: z.string().min(1).max(160),
+  roomId: RoomIdSchema,
+  actorId: ActorIdSchema,
+  handle: HandleSchema,
+  scope: ExecutionScopeSchema,
+  taskId: TaskIdSchema.optional(),
+  repoKey: RepoKeySchema.optional(),
+  sessionId: z.string().min(1).max(200),
+  epoch: z.number().int().positive(),
+  cwd: z.string().min(1).max(1024).optional(),
+  worktreePath: z.string().min(1).max(1024).optional(),
+  branchName: z.string().min(1).max(256).optional(),
+  isolationMode: RepoIsolationModeSchema.optional(),
+  readOnly: z.boolean().optional(),
+  status: ExecutionStatusSchema,
+  createdAt: z.number().int().nonnegative(),
+  lastActiveAt: z.number().int().nonnegative(),
+})
+export type ExecutionRunView = z.infer<typeof ExecutionRunViewSchema>
+
+export const ApprovalDecisionSchema = z.enum(['allow_once', 'allow_task', 'deny'])
+export type ApprovalDecision = z.infer<typeof ApprovalDecisionSchema>
+
+export const PendingApprovalViewSchema = z.object({
+  approvalId: z.string().min(1).max(120),
+  roomId: RoomIdSchema,
+  actorId: ActorIdSchema,
+  handle: HandleSchema,
+  runId: z.string().min(1).max(160),
+  taskId: TaskIdSchema.optional(),
+  toolName: z.string().min(1).max(120),
+  argsSummary: z.string().max(2048),
+  reason: z.string().max(500),
+  createdAt: z.number().int().nonnegative(),
+})
+export type PendingApprovalView = z.infer<typeof PendingApprovalViewSchema>
+
+export const ExecutionStreamEventSchema = z.object({
+  ts: z.number().int().nonnegative(),
+  kind: z.enum(['tool_start', 'tool_end', 'approval', 'status', 'text']),
+  toolName: z.string().min(1).max(120).optional(),
+  summary: z.string().max(4096),
+  isError: z.boolean().optional(),
+})
+export type ExecutionStreamEvent = z.infer<typeof ExecutionStreamEventSchema>
+
+export const ExecutionDiffFileSchema = z.object({
+  path: z.string().min(1).max(1024),
+  status: z.string().min(1).max(16),
+})
+export type ExecutionDiffFile = z.infer<typeof ExecutionDiffFileSchema>
+
+export const ExecutionDiffSummarySchema = z.object({
+  runId: z.string().min(1).max(160),
+  branchName: z.string().max(256).optional(),
+  worktreePath: z.string().max(1024).optional(),
+  isGit: z.boolean(),
+  dirty: z.boolean(),
+  files: z.array(ExecutionDiffFileSchema),
+  diffText: z.string().max(65_536),
+  truncated: z.boolean().optional(),
+})
+export type ExecutionDiffSummary = z.infer<typeof ExecutionDiffSummarySchema>
+
 export const TaskViewSchema = z.object({
   taskId: TaskIdSchema,
   revision: z.number().int().positive(),
@@ -166,6 +273,7 @@ export const TaskViewSchema = z.object({
   reviewerActorId: ActorIdSchema.optional(),
   creatorActorId: ActorIdSchema,
   sourceThreadId: ThreadIdSchema.optional(),
+  repoKey: RepoKeySchema.optional(),
   writeScopes: z.array(WriteScopeSchema),
   gitRef: GitRefSchema,
   resultSummary: z.string().max(16_384),

@@ -21,7 +21,15 @@ import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 export { defineTool }
 export type { Agent, SessionId, UserMessage }
 import type {} from '@deepseek-ai/dsh-workspace'
-import type { AgentPresetOption, ChannelId, Handle, LocalWorkspaceSummary, RoomId, ThreadId } from 'openpals-protocol'
+import type {
+  AgentPresetOption,
+  ChannelId,
+  ExecutionStreamEvent,
+  Handle,
+  LocalWorkspaceSummary,
+  RoomId,
+  ThreadId,
+} from 'openpals-protocol'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -105,6 +113,12 @@ export function lockMemberPermissions(session: Session): void {
   setApprovalPolicy(session, 'ask')
 }
 
+/** Lock a Lobby (non-task channel discussion) Session to `read-only` + `ask` (Workspace & Lifecycle §4.1). */
+export function lockLobbyReadOnlyPermissions(session: Session): void {
+  setSandboxMode(session, 'read-only')
+  setApprovalPolicy(session, 'ask')
+}
+
 /** Lock a Hub resident public agent Session to `read-only` + `never` (L2 §2.8). */
 export function lockResidentPermissions(session: Session): void {
   setSandboxMode(session, 'read-only')
@@ -124,8 +138,8 @@ export function restrictResidentTools(ctx: Context, agentCtx: Context): () => vo
   return agentCtx.tools.restrict({ allow: available })
 }
 
-/** Register static `room:policy` section (order 610) and `room:identity` context (order 125, required). */
-export function registerRoomPrompt(agentCtx: Context, identityText: string): () => void {
+/** Register static `room:policy` section (order 610), `room:identity` (order 125), and optional `room:memory` (order 130). */
+export function registerRoomPrompt(agentCtx: Context, identityText: string, memoryText?: string): () => void {
   const disposeSection = agentCtx.systemPrompt.section({
     name: 'room:policy',
     order: 610,
@@ -139,7 +153,17 @@ export function registerRoomPrompt(agentCtx: Context, identityText: string): () 
     interpolate: false,
     text: identityText,
   })
+  const disposeMemory = memoryText && memoryText.trim().length > 0
+    ? agentCtx.systemPrompt.context({
+        name: 'room:memory',
+        order: 130,
+        required: false,
+        interpolate: false,
+        text: `Persistent local agent memory (preserved across session resets):\n${memoryText.trim()}`,
+      })
+    : undefined
   return () => {
+    disposeMemory?.()
     disposeContext()
     disposeSection()
   }
@@ -230,16 +254,37 @@ function isPathInsideWriteScopes(workspacePath: string, candidatePath: unknown, 
   })
 }
 
+function summarizeToolArgs(args: unknown): string {
+  if (args === undefined || args === null) return ''
+  try {
+    const raw = typeof args === 'string' ? args : JSON.stringify(args)
+    return raw.length > 400 ? `${raw.slice(0, 400)}…` : raw
+  } catch {
+    return String(args).slice(0, 400)
+  }
+}
+
+export interface LocalApprovalRequest {
+  readonly callId: string
+  readonly toolName: string
+  readonly argsSummary: string
+  readonly reason: string
+  readonly signal?: AbortSignal
+}
+
 /**
- * Install 4-stage tool guard & live activity tracker on `agent.ctx` (L2 v3 §2.9 H1/M4):
+ * Install 4-stage tool guard & live activity tracker on `agent.ctx` (L2 v3 §2.9 H1/M4 + Workspace & Lifecycle §4.3):
  * `tools/pre-execute` -> `tools/execute` (counted `inFlight`) -> `tools/result` -> `agent/status`.
  */
 export function installToolGuard(
   agent: Agent,
   opts: {
     workspacePath: string
+    isReadOnly?: () => boolean
     getWriteScopes: () => readonly string[]
     onActivity: (phase: RoomAgentActivityPhase, detail?: string) => void
+    onRequestApproval?: (req: LocalApprovalRequest) => Promise<'allow' | 'deny' | 'cancel' | 'fallback_ask'>
+    onStreamEvent?: (ev: ExecutionStreamEvent) => void
   },
 ): () => void {
   let inFlight = 0
@@ -262,6 +307,19 @@ export function installToolGuard(
     if (toolName.startsWith('room_') || READ_ONLY_GLOBAL_TOOLS.has(toolName)) {
       return next()
     }
+    if (opts.isReadOnly?.()) {
+      opts.onStreamEvent?.({
+        ts: Date.now(),
+        kind: 'approval',
+        toolName,
+        summary: `Blocked "${toolName}" in read-only Lobby session; claim or create a Task to edit in an isolated worktree.`,
+        isError: true,
+      })
+      return {
+        kind: 'deny',
+        reason: `Lobby discussion session is read-only. Create or claim a room Task first so "${toolName}" runs in an isolated Task worktree.`,
+      }
+    }
     if (toolName === 'edit' || toolName === 'write') {
       const argsRecord = typeof exec.arguments === 'object' && exec.arguments !== null
         ? (exec.arguments as Record<string, unknown>)
@@ -271,10 +329,65 @@ export function installToolGuard(
         return next()
       }
     }
-    emitWaitingApprovalOnce(String(exec.callId), toolName)
+    const callId = String(exec.callId)
+    const argsSummary = summarizeToolArgs(exec.arguments)
+    const reason = `Room-bound agent requested "${toolName}" outside claimed writeScopes`
+    emitWaitingApprovalOnce(callId, toolName)
+    opts.onStreamEvent?.({
+      ts: Date.now(),
+      kind: 'approval',
+      toolName,
+      summary: `Waiting local approval for ${toolName}${argsSummary ? `: ${argsSummary}` : ''}`,
+    })
+
+    if (opts.onRequestApproval) {
+      const signal = (exec as { signal?: AbortSignal }).signal
+      const decision = await opts.onRequestApproval({
+        callId,
+        toolName,
+        argsSummary,
+        reason,
+        ...(signal === undefined ? {} : { signal }),
+      })
+      emittedAskCallIds.delete(callId)
+      if (decision === 'allow') {
+        opts.onStreamEvent?.({
+          ts: Date.now(),
+          kind: 'approval',
+          toolName,
+          summary: `Owner approved ${toolName}`,
+        })
+        return next()
+      }
+      if (decision === 'cancel') {
+        return { kind: 'cancel' }
+      }
+      if (decision === 'fallback_ask') {
+        return {
+          kind: 'ask',
+          reason,
+          displayReason: {
+            en: `Allow room agent to run "${toolName}" on this machine?`,
+            zh: `允许房间 Agent 在本机执行“${toolName}”吗？`,
+          },
+        }
+      }
+      opts.onStreamEvent?.({
+        ts: Date.now(),
+        kind: 'approval',
+        toolName,
+        summary: `Owner denied ${toolName}`,
+        isError: true,
+      })
+      return {
+        kind: 'deny',
+        reason: `Local owner denied "${toolName}" in OpenPals`,
+      }
+    }
+
     return {
       kind: 'ask',
-      reason: `Room-bound agent requested "${toolName}" outside claimed writeScopes`,
+      reason,
       displayReason: {
         en: `Allow room agent to run "${toolName}" on this machine?`,
         zh: `允许房间 Agent 在本机执行“${toolName}”吗？`,
@@ -293,6 +406,13 @@ export function installToolGuard(
   const offExec = agentCtx.on('tools/execute', async (exec, next) => {
     inFlight++
     opts.onActivity('running_tool', exec.name)
+    const argsSummary = summarizeToolArgs(exec.arguments)
+    opts.onStreamEvent?.({
+      ts: Date.now(),
+      kind: 'tool_start',
+      toolName: exec.name,
+      summary: `${exec.name}${argsSummary ? ` ${argsSummary}` : ''}`,
+    })
     try {
       return await next()
     } finally {
@@ -300,10 +420,18 @@ export function installToolGuard(
     }
   })
 
-  const offResult = agentCtx.on('tools/result', (exec) => {
+  const offResult = agentCtx.on('tools/result', (exec, result) => {
     if (exec?.callId !== undefined) {
       emittedAskCallIds.delete(String(exec.callId))
     }
+    const isError = Boolean((result as { isError?: boolean } | undefined)?.isError)
+    opts.onStreamEvent?.({
+      ts: Date.now(),
+      kind: 'tool_end',
+      toolName: exec?.name,
+      summary: `${exec?.name ?? 'tool'} ${isError ? 'failed' : 'completed'}`,
+      ...(isError ? { isError: true } : {}),
+    })
     if (inFlight === 0 && agent.status === 'running') {
       opts.onActivity('thinking')
     }
@@ -311,6 +439,11 @@ export function installToolGuard(
 
   const offStatus = agentCtx.on('agent/status', ({ status }) => {
     opts.onActivity(status === 'running' ? 'thinking' : 'idle')
+    opts.onStreamEvent?.({
+      ts: Date.now(),
+      kind: 'status',
+      summary: status === 'running' ? 'Agent turn started' : 'Agent idle',
+    })
   })
 
   return () => {
@@ -404,39 +537,15 @@ export function onRoomAgentCreated(
   })
 }
 
-const pendingDeferredAttach = new WeakMap<Context, Set<string>>()
-
-function attachWorkspaceDeferredOrNow(
-  ctx: Context,
-  workspace: { attachSession(id: SessionId): Promise<void> },
-  session: Session,
-  sessionId: SessionId,
-  deferWorkspaceAttach?: boolean,
-): Promise<void> | void {
-  const hasStartedTurn = session.snapshotEvents().some(e => e.type === 'turn/start')
-  if (deferWorkspaceAttach && !hasStartedTurn) {
-    let set = pendingDeferredAttach.get(ctx)
-    if (!set) {
-      set = new Set<string>()
-      pendingDeferredAttach.set(ctx, set)
-    }
-    const key = String(sessionId)
-    if (set.has(key)) return
-    set.add(key)
-    const offTurn = ctx.on('session/event', (evSession, event) => {
-      if (evSession.id === sessionId && event.type === 'turn/start') {
-        set?.delete(key)
-        offTurn()
-        void workspace.attachSession(sessionId)
-      }
-    })
-    ctx.effect(() => () => {
-      set?.delete(key)
-      offTurn()
-    })
-    return
+/** Stop an active agent turn cleanly via DSH `agent.cancel({ kind: 'user' })`. */
+export function stopAgentTurn(ctx: Context, sessionId: SessionId): boolean {
+  const agent = ctx.agents.get(sessionId) as (Agent & { cancel?: (reason: { kind: 'user' }) => void }) | undefined
+  if (!agent) return false
+  if (typeof agent.cancel === 'function') {
+    agent.cancel({ kind: 'user' })
+    return true
   }
-  return workspace.attachSession(sessionId)
+  return false
 }
 
 function defaultAgentOptions(ctx: Context): AgentOptions | undefined {
@@ -521,15 +630,12 @@ export async function createRoomSession(
     handle: string
     agentPreset?: string
     resident?: boolean
-    /**
-     * Blank-session anti-hijack (L2 v3.5 §2.7): when opened manually before Turn 1 starts,
-     * defer `workspace.attachSession` until the first `turn/start` event so DSH's "New Chat"
-     * button never reuses this blank room session.
-     */
+    readOnly?: boolean
+    /** @deprecated Kept for signature compatibility; background room sessions are no longer attached to personal DSH workspaces. */
     deferWorkspaceAttach?: boolean
   },
 ): Promise<AgentHandle> {
-  const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
+  const cwd = resolve(opts.workspacePath)
   const sessionId = opts.sessionId ?? brandString<SessionId>(`room-${opts.handle}-${Date.now()}`)
   const agentOptions = defaultAgentOptions(ctx)
   const presets = ctx.get('agentPresets')
@@ -538,7 +644,7 @@ export async function createRoomSession(
   const handle = await ctx.agents.create({
     sessionId,
     meta: {
-      cwd: workspace.path,
+      cwd,
       ...(resolvedPreset === undefined ? {} : { agentPreset: resolvedPreset }),
     },
     ...(agentOptions === undefined ? {} : { agentOptions }),
@@ -550,10 +656,10 @@ export async function createRoomSession(
     },
   })
 
-  await attachWorkspaceDeferredOrNow(ctx, workspace, handle.agent.session, sessionId, opts.deferWorkspaceAttach)
-
   if (opts.resident) {
     lockResidentPermissions(handle.agent.session)
+  } else if (opts.readOnly) {
+    lockLobbyReadOnlyPermissions(handle.agent.session)
   } else {
     lockMemberPermissions(handle.agent.session)
   }
@@ -613,6 +719,8 @@ export async function ensureRoomSession(
     handle: string
     agentPreset?: string
     resident?: boolean
+    readOnly?: boolean
+    /** @deprecated Background room sessions are no longer attached to personal DSH workspaces. */
     deferWorkspaceAttach?: boolean
   },
 ): Promise<{ agent: Agent; handle?: AgentHandle; created: boolean }> {
@@ -627,8 +735,6 @@ export async function ensureRoomSession(
     pending = (async () => {
       try {
         const resumed = await resumeRoomSession(ctx, opts.sessionId, opts.agentPreset)
-        const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
-        await attachWorkspaceDeferredOrNow(ctx, workspace, resumed.agent.session, opts.sessionId, opts.deferWorkspaceAttach)
         return { ...resumed, created: false }
       } catch (err) {
         if (!(err instanceof Error) || err.name !== 'SessionPersistenceNotFoundError') throw err
@@ -643,12 +749,7 @@ export async function ensureRoomSession(
     map.set(key, pending)
   }
 
-  const result = await pending
-  if (!opts.deferWorkspaceAttach) {
-    const workspace = await ctx.workspaceRegistry.create(opts.workspacePath)
-    await attachWorkspaceDeferredOrNow(ctx, workspace, result.agent.session, opts.sessionId, false)
-  }
-  return result
+  return pending
 }
 
 /** Escape `<room-message>` delimiters inside untrusted message body (L1 §7.4). */

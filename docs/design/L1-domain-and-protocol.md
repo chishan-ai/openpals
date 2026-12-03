@@ -1,6 +1,8 @@
 # `dsh-multiplayer` L1 设计（v6.8）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
+> **关联专项设计**：Room 代码库声明（`ProjectRepoSpec`）、本机目录映射（`LocalRepoMount`）、`bindings.json` v2 身份档案、`ExecutionRun` 与本机内嵌审批 WS 帧扩展详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)。
+>
 > **v6.8 说明**：`Handle`（1.2）与 `@提及` 解析（7.6）放开中文及中英混合名字支持（CJK 首字符允许 1..32 位，ASCII 首字符允许 2..32 位，字符集支持中文汉字、小写字母、数字、`_`、`-`）；Hub 在 `message.send` 结合房间启用成员名单做中文无空格前缀匹配（如 `@小林帮我看下接口` 可精准唤醒 `@小林`）。
 >
 > **v6.7 说明**：简化添加本机 Agent 流程：`/multiplayer/ws` 下行 `registry.snapshot` 附带可选 `localWorkspaces?: LocalWorkspaceSummary[]`，上行新增 `registry.list_workspaces` 查询本机 `workspaceRegistry` 与已绑定工作区目录，供前端自动预选目录与生成可用 `@handle`。
