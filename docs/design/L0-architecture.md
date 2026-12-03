@@ -1,6 +1,8 @@
 # `dsh-multiplayer` 顶层架构设计（L0 v2.7）
 
 > [!NOTE]
+> **关联专项设计**：工作空间、任务级 Git Worktree 沙箱、Agent 持久化身份与协作台内嵌审批的长期演进架构见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)（逐步替代旧版“单 Session 挂载进 DSH 个人工作区”方案）。
+>
 > **v2.7 说明**：v2.6 合入了 [06 评审](../reviews/06-L2-review.md)（单一 `dsh-multiplayer` 包、`tools/pre-execute` 返回 `{ kind: 'ask' }`）；v2.7 按 [07 第二轮复核](../reviews/07-L2-second-review.md) 修正投递范围，与 L1 的唤醒条件一致。领域与协议细节见 [L1 v6.2](L1-domain-and-protocol.md)，模块接口与 P0 验证见 [L2 v3](L2-interfaces.md)。
 
 ---

@@ -373,8 +373,8 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
     await waitFor(() => r1Reads.length >= 1)
     await waitForIdle(host.ctx, a1Agent)
 
-    // Once Turn 1 started, `b1.sessionId` IS attached to workspaceRegistry!
-    expect(host.listAttachedSessions()).toContain(ensured.sessionId)
+    // Background room sessions are NEVER attached to personal DSH workspaces (Workspace & Lifecycle RFC)
+    expect(host.listAttachedSessions()).not.toContain(ensured.sessionId)
 
     // R1 tool outputs must contain R1 message and ZERO R2 messages/tasks/actors!
     const toolResultJson = JSON.stringify(r1Reads[0])
@@ -694,9 +694,13 @@ describe('M4 Multi-Room Container, AgentBridge & Dual-Node Scripted LLM Collabor
     expect(completedTask.resultSummary).toContain('QA verified payment endpoint')
     expect(bob.writtenFiles).toEqual(['api/pay.ts', 'web/ui.tsx'])
 
-    // Wait for `@b1-api` and `@a2-qa` to settle idle before Phase 2
+    // Wait for `@b1-api` and `@a2-qa` (running in its isolated Task ExecutionRun session) to settle idle before Phase 2
     await waitForIdle(bob.ctx, b1Agent)
-    const a2Agent = alice.ctx.agents.get(brandString<SessionId>(a2Binding.sessionId))!
+    const a2TaskRun = alice.mp.manager.executions.current.find(
+      r => r.actorId === a2Binding.actorId && r.scope === 'task' && r.taskId === createdTaskId,
+    )
+    expect(a2TaskRun).toBeDefined()
+    const a2Agent = alice.ctx.agents.get(brandString<SessionId>(a2TaskRun!.sessionId))!
     await waitForIdle(alice.ctx, a2Agent)
 
     // 5. Synchronous `wait_agent` wakeup via `steer()`!

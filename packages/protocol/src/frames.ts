@@ -16,13 +16,20 @@ import {
   ActorViewSchema,
   AgentActivityPhaseSchema,
   AgentPresetOptionSchema,
+  ApprovalDecisionSchema,
+  ExecutionRunViewSchema,
+  ExecutionStreamEventSchema,
   GitRefSchema,
   InviteModeSchema,
   LocalAgentBindingSchema,
+  LocalRepoMountSchema,
   LocalRoomSummarySchema,
   LocalWorkspaceSummarySchema,
   MessageBlockSchema,
   NodeRoleSchema,
+  PendingApprovalViewSchema,
+  RepoIsolationModeSchema,
+  RepoKeySchema,
   ThreadStatusSchema,
   WakeViewSchema,
 } from './views.js'
@@ -395,6 +402,9 @@ export const BrowserDownstreamFrameSchema = z.union([
     bindings: z.array(LocalAgentBindingSchema),
     localWorkspaces: z.array(LocalWorkspaceSummarySchema).optional(),
     agentPresets: z.array(AgentPresetOptionSchema).optional(),
+    mounts: z.array(LocalRepoMountSchema).optional(),
+    executions: z.array(ExecutionRunViewSchema).optional(),
+    approvals: z.array(PendingApprovalViewSchema).optional(),
   }),
   z.object({
     kind: z.literal('registry.updated'),
@@ -403,6 +413,28 @@ export const BrowserDownstreamFrameSchema = z.union([
   z.object({
     kind: z.literal('bindings.updated'),
     bindings: z.array(LocalAgentBindingSchema),
+  }),
+  z.object({
+    kind: z.literal('mounts.updated'),
+    mounts: z.array(LocalRepoMountSchema),
+  }),
+  z.object({
+    kind: z.literal('executions.updated'),
+    executions: z.array(ExecutionRunViewSchema),
+  }),
+  z.object({
+    kind: z.literal('approval.requested'),
+    approval: PendingApprovalViewSchema,
+  }),
+  z.object({
+    kind: z.literal('approval.resolved'),
+    approvalId: z.string().min(1).max(120),
+    decision: z.string().min(1).max(64),
+  }),
+  z.object({
+    kind: z.literal('execution.stream'),
+    runId: z.string().min(1).max(160),
+    event: ExecutionStreamEventSchema,
   }),
   z.object({
     kind: z.literal('registry.result'),
@@ -507,6 +539,59 @@ export const BrowserUpstreamFrameSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('registry.list_workspaces'),
     reqId: z.string().min(1).max(80),
+  }),
+  z.object({
+    kind: z.literal('mount.upsert'),
+    reqId: z.string().min(1).max(80),
+    roomId: RoomIdSchema,
+    repoKey: RepoKeySchema.default('default'),
+    localPath: z.string().min(1).max(1024),
+    isolationMode: RepoIsolationModeSchema.optional(),
+    setupCommand: z.string().max(1024).optional(),
+    copyFiles: z.array(z.string().min(1).max(256)).max(50).optional(),
+    allowLobbyWrite: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('mount.remove'),
+    reqId: z.string().min(1).max(80),
+    roomId: RoomIdSchema,
+    repoKey: RepoKeySchema,
+  }),
+  z.object({
+    kind: z.literal('approval.decide'),
+    reqId: z.string().min(1).max(80),
+    approvalId: z.string().min(1).max(120),
+    decision: ApprovalDecisionSchema,
+    reason: z.string().max(500).optional(),
+  }),
+  z.object({
+    kind: z.literal('execution.stop_turn'),
+    reqId: z.string().min(1).max(80),
+    runId: z.string().min(1).max(160),
+  }),
+  z.object({
+    kind: z.literal('execution.reset_session'),
+    reqId: z.string().min(1).max(80),
+    runId: z.string().min(1).max(160),
+  }),
+  z.object({
+    kind: z.literal('execution.cleanup_worktree'),
+    reqId: z.string().min(1).max(80),
+    runId: z.string().min(1).max(160),
+    force: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('execution.get_diff'),
+    reqId: z.string().min(1).max(80),
+    runId: z.string().min(1).max(160),
+  }),
+  z.object({
+    kind: z.literal('execution.subscribe'),
+    runId: z.string().min(1).max(160),
+  }),
+  z.object({
+    kind: z.literal('execution.unsubscribe'),
+    runId: z.string().min(1).max(160),
   }),
   z.object({
     kind: z.literal('room.mark_read'),

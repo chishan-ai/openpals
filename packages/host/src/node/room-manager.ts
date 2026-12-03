@@ -16,18 +16,26 @@ import {
   type ActorId,
   type ActorView,
   type AgentPresetOption,
+  type ApprovalDecision,
   type BaselinePart,
   type CommandAction,
   type CommandResultFrame,
+  type ExecutionDiffSummary,
+  type ExecutionRunView,
+  type ExecutionStreamEvent,
   type Handle,
   type InviteMode,
   type InviteStatusView,
   type InviteTicketSummary,
   type LocalAgentBinding,
+  type LocalRepoMount,
   type LocalRoomSummary,
   type LocalWorkspaceSummary,
   type NodeId,
+  type PendingApprovalView,
   type PushFrame,
+  type RepoIsolationMode,
+  type RepoKey,
   type RoomId,
   type SyncFrame,
 } from 'openpals-protocol'
@@ -130,6 +138,10 @@ function defaultDisplayName(): string {
   return 'Member'
 }
 
+export type ApprovalEvent =
+  | { readonly kind: 'requested'; readonly approval: PendingApprovalView }
+  | { readonly kind: 'resolved'; readonly approvalId: string; readonly decision: string }
+
 /**
  * Multi-room container managing hosted `RoomHub`s, joined `MemberRoomNode`s, shared `HubWorkerSupervisor`,
  * and `AgentBridge` lifecycle on a single DSH Host instance (L2 v3.5 §2.2).
@@ -143,6 +155,8 @@ export class RoomManager {
 
   readonly rooms: MutableObservable<readonly LocalRoomSummary[]>
   readonly bindings: MutableObservable<readonly LocalAgentBinding[]>
+  readonly mounts: MutableObservable<readonly LocalRepoMount[]>
+  readonly executions: MutableObservable<readonly ExecutionRunView[]>
 
   private readonly ctx: Context
   private readonly defaultName: string
@@ -150,6 +164,7 @@ export class RoomManager {
   private readonly tunnelProvider: TunnelProvider
   private readonly transportFactory: (mode: InviteMode) => Transport
   private readonly activeRooms = new Map<RoomId, ActiveRoomBundle>()
+  private readonly approvalListeners = new Set<(ev: ApprovalEvent) => void>()
   private readonly now: () => number
   private disposed = false
 
@@ -195,7 +210,93 @@ export class RoomManager {
       onBindingsChanged: () => {
         if (!this.disposed) this.bindings.set(this.bindingsStore.list())
       },
+      onExecutionsChanged: () => {
+        if (!this.disposed) this.executions.set(this.agentBridge.listExecutionRuns())
+      },
+      onApprovalRequested: (approval) => {
+        if (this.disposed) return
+        for (const fn of this.approvalListeners) {
+          try {
+            fn({ kind: 'requested', approval })
+          } catch {
+            // isolate listener errors
+          }
+        }
+      },
+      onApprovalResolved: (approvalId, decision) => {
+        if (this.disposed) return
+        for (const fn of this.approvalListeners) {
+          try {
+            fn({ kind: 'resolved', approvalId, decision })
+          } catch {
+            // isolate listener errors
+          }
+        }
+      },
+      hasApprovalListener: () => this.approvalListeners.size > 0,
     })
+
+    this.mounts = new MutableObservable<readonly LocalRepoMount[]>(this.agentBridge.repoMounts.list())
+    this.executions = new MutableObservable<readonly ExecutionRunView[]>(this.agentBridge.listExecutionRuns())
+  }
+
+  subscribeApprovals(fn: (ev: ApprovalEvent) => void): () => void {
+    this.approvalListeners.add(fn)
+    return () => {
+      this.approvalListeners.delete(fn)
+    }
+  }
+
+  listPendingApprovals(): PendingApprovalView[] {
+    return this.agentBridge.listPendingApprovals()
+  }
+
+  resolveApproval(approvalId: string, decision: ApprovalDecision, reason?: string): boolean {
+    return this.agentBridge.resolveApproval(approvalId, decision, reason)
+  }
+
+  upsertRepoMount(input: {
+    roomId: RoomId
+    repoKey?: RepoKey
+    localPath: string
+    isolationMode?: RepoIsolationMode
+    setupCommand?: string
+    copyFiles?: string[]
+    allowLobbyWrite?: boolean
+  }): LocalRepoMount {
+    const mount = this.agentBridge.repoMounts.upsert({ ...input, now: this.now() })
+    if (!this.disposed) this.mounts.set(this.agentBridge.repoMounts.list())
+    return mount
+  }
+
+  removeRepoMount(roomId: RoomId, repoKey: RepoKey): boolean {
+    const removed = this.agentBridge.repoMounts.remove(roomId, repoKey)
+    if (removed && !this.disposed) this.mounts.set(this.agentBridge.repoMounts.list())
+    return removed
+  }
+
+  stopExecutionTurn(runId: string): boolean {
+    return this.agentBridge.stopTurn(runId)
+  }
+
+  resetExecutionSession(runId: string): ExecutionRunView | undefined {
+    return this.agentBridge.resetSession(runId)
+  }
+
+  async cleanupExecutionWorktree(runId: string, force?: boolean) {
+    return this.agentBridge.cleanupWorktree(runId, force)
+  }
+
+  async getExecutionDiff(runId: string): Promise<ExecutionDiffSummary> {
+    return this.agentBridge.getDiff(runId)
+  }
+
+  getExecutionStreamHistory(runId: string): ExecutionStreamEvent[] {
+    return this.agentBridge.getStreamHistory(runId)
+  }
+
+  subscribeExecutionStream(runId: string, fn: (ev: ExecutionStreamEvent) => void): () => void {
+    return this.agentBridge.subscribeStream(runId, fn)
   }
 
   get workerPort(): number {

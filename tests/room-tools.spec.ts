@@ -418,7 +418,8 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
     ])
     expect(ensuredDeferred.agent).toBe(ensuredImmediate.agent)
     expect(ensuredDeferred.created).toBe(true)
-    expect(attachedIds.has('room-coalesce-1')).toBe(true)
+    // Background room sessions stay detached from personal DSH workspaces
+    expect(attachedIds.has('room-coalesce-1')).toBe(false)
 
     const handle = await createRoomSession(ctx, {
       sessionId: brandSessionId('room-preset-resume-1'),

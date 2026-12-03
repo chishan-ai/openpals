@@ -1,7 +1,9 @@
 # `OpenPals` L2 设计（v3.11）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **v3.11 说明**：承接 [L1 v6.9](L1-domain-and-protocol.md) 与 [对话流与话题协作设计](conversation-and-threading.md) Phase 1：（1）`AgentBridge` 唤醒合并分桶修正为 `threadId ?? (channelId + senderActorId)`（保留同一人 2 秒连发合并，同时隔离不同人发起的频道根话题），信封展示 `messageId`，`ClaimedTurnContext` 记录 `triggerMessageId`；（2）`room_send_message` 增加可选 `post_to_channel` 逃生口，由频道根消息唤醒且未显式指定目标时默认自动携带 `replyToMessageId = turnCtx.triggerMessageId` 落入话题；（3）`room:policy` 补充自动话题回复与多 Agent 显式 `@` 说明。
+> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager` 及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+>
+> **v3.11 说明**：承接 [L1 v6.9](L1-domain-and-protocol.md) 与 [对话流与话题协作设计](conversation-and-threading.md) Phase 1：（1）`AgentBridge` 唤醒合并分桶修正为 `taskId ?? threadId ?? (channelId + senderActorId)`（保留同一人 2 秒连发合并，同时隔离不同人发起的频道根话题），信封展示 `messageId`，`ClaimedTurnContext` 记录 `triggerMessageId`；（2）`room_send_message` 增加可选 `post_to_channel` 逃生口，由频道根消息唤醒且未显式指定目标时默认自动携带 `replyToMessageId = turnCtx.triggerMessageId` 落入话题；（3）`room:policy` 补充自动话题回复与多 Agent 显式 `@` 说明。
 >
 > **v3.10 说明**：融合 Figma 控制台设计规范（`RoomSwitcher`、`MessageContent`、`styles.ts`、`agentPresets`、`tokensUsedToday`、`registry.invite_status`、`publicKeyFp`）、中文 `@名字` 拟人化绑定（v3.9）以及 **OpenPals** 一键免费跨网隧道（`CloudflaredQuickTunnelManager` + `proxy-agent`）。
 >

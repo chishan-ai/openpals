@@ -11,6 +11,7 @@ import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@dee
 import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId, type TaskId } from 'openpals-protocol'
 import { ChannelView } from './components/ChannelView.js'
 import { EmptyState } from './components/EmptyState.js'
+import { ExecutionDrawer } from './components/ExecutionDrawer.js'
 import { MemberPanel } from './components/MemberPanel.js'
 import { RoomHeader } from './components/RoomHeader.js'
 import { RoomSidebar } from './components/RoomSidebar.js'
@@ -107,6 +108,28 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
 
   const inspectorTaskCount = activeRoom?.tasks.filter(tk => tk.status !== 'deleted').length ?? 0
   const inspectorMemberCount = activeRoom?.actors.filter(a => a.enabled).length ?? 0
+  const roomExecutions = activeSummary
+    ? state.executions.filter(e => e.roomId === activeSummary.roomId)
+    : []
+  const roomMounts = activeSummary
+    ? state.mounts.filter(m => m.roomId === activeSummary.roomId)
+    : []
+  const roomApprovals = activeSummary
+    ? state.pendingApprovals.filter(a => a.roomId === activeSummary.roomId)
+    : []
+
+  const handleInspectLocalAgent = (actorId: string) => {
+    const matching = roomExecutions.filter(e => e.actorId === actorId)
+    const target =
+      matching.find(e => e.status === 'waiting_approval') ??
+      matching.find(e => e.status === 'running') ??
+      matching[0]
+    if (target) {
+      model.selectExecutionRun(target.runId, true)
+    } else {
+      model.openInspectorTab('execution')
+    }
+  }
 
   return (
     <div data-testid="openpals-workspace-page" className="mp-root">
@@ -171,15 +194,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
             onCreateChannel={name => model.createChannel(name)}
             onOpenBindAgent={() => model.openDialog({ kind: 'bind_agent', roomId: activeSummary.roomId })}
             onUnbindAgent={actorId => void model.unbindAgent(activeSummary.roomId, actorId)}
-            onOpenAgentSession={
-              uiWorkspace
-                ? (actorId) => {
-                    void model.ensureAgentSession(activeSummary.roomId, actorId).then((sid) => {
-                      getUiWorkspace()?.openSession(sid)
-                    })
-                  }
-                : undefined
-            }
+            onOpenAgentSession={actorId => handleInspectLocalAgent(actorId)}
             t={t}
           />
 
@@ -207,6 +222,63 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
               onOpenInspector={tab => model.openInspectorTab(tab)}
               t={t}
             />
+
+            {/* Inline Local Sovereignty Approval Bar (zero jump back to personal DSH workspace) */}
+            {roomApprovals.length > 0 && (
+              <div
+                data-testid="inline-approval-banner"
+                className="mp-hairline-b"
+                style={{
+                  padding: '8px 16px',
+                  background: 'var(--dsw-alias-state-warn-tertiary, rgba(245, 158, 11, 0.08))',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                  flexShrink: 0,
+                }}
+              >
+                <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-state-warn-primary, #d97706)' }}>
+                  {t('inlineApprovalTitle')} ({roomApprovals.length})
+                </span>
+                <span className="mp-mono" style={{ fontSize: '12px', color: 'var(--dsw-alias-label-primary)' }}>
+                  @{roomApprovals[0]!.handle}
+                  {roomApprovals[0]!.taskId ? ` · ${roomApprovals[0]!.taskId}` : ''}
+                  {` · ${roomApprovals[0]!.toolName}`}
+                </span>
+                <div style={{ flex: 1 }} />
+                <Button
+                  size="sm"
+                  data-testid="banner-approve-once-btn"
+                  onClick={() => void model.decideApproval(roomApprovals[0]!.approvalId, 'allow_once')}
+                >
+                  {t('approveOnceBtn')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  data-testid="banner-approve-task-btn"
+                  onClick={() => void model.decideApproval(roomApprovals[0]!.approvalId, 'allow_task')}
+                >
+                  {t('approveTaskBtn')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="banner-deny-btn"
+                  onClick={() => void model.decideApproval(roomApprovals[0]!.approvalId, 'deny')}
+                >
+                  {t('denyBtn')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => model.selectExecutionRun(roomApprovals[0]!.runId, true)}
+                >
+                  {t('viewExecutionBtn')}
+                </Button>
+              </div>
+            )}
 
             <ChannelView
               channelId={channelId}
@@ -313,14 +385,29 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                   >
                     {t('inspectorToggleMembers')}
                   </button>
-                  {/* TODO(P2.2): Add 3rd segment 'memory' (共享记忆 / MemoryPanel) when shared memory UI is prioritized */}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={state.inspectorTab === 'execution'}
+                    className="mp-segmented-item"
+                    data-active={state.inspectorTab === 'execution' ? 'true' : 'false'}
+                    data-testid="toggle-execution-btn"
+                    onClick={() => model.openInspectorTab('execution')}
+                  >
+                    {t('inspectorToggleExecution')}
+                    {roomApprovals.length > 0 ? ` (${roomApprovals.length})` : ''}
+                  </button>
                 </div>
 
                 <span
                   className="mp-mono"
                   style={{ fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' }}
                 >
-                  {state.inspectorTab === 'tasks' ? inspectorTaskCount : inspectorMemberCount}
+                  {state.inspectorTab === 'tasks'
+                    ? inspectorTaskCount
+                    : state.inspectorTab === 'members'
+                      ? inspectorMemberCount
+                      : roomExecutions.length}
                 </span>
 
                 <div style={{ flex: 1 }} />
@@ -360,7 +447,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                   onTransitionTask={(taskId, rev, tr) => model.transitionTask(taskId, rev, tr)}
                   t={t}
                 />
-              ) : (
+              ) : state.inspectorTab === 'members' ? (
                 <MemberPanel
                   roomId={activeSummary.roomId}
                   nodes={activeRoom.nodes}
@@ -372,6 +459,30 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                   isCaptain={activeSummary.role === 'captain'}
                   online={online}
                   onKickNode={nodeId => model.kickNode(activeSummary.roomId, nodeId)}
+                  t={t}
+                />
+              ) : (
+                <ExecutionDrawer
+                  runs={roomExecutions}
+                  mounts={roomMounts}
+                  approvals={roomApprovals}
+                  selectedRunId={state.selectedRunId}
+                  streamByRunId={state.streamByRunId}
+                  onSelectRun={runId => model.selectExecutionRun(runId, true)}
+                  onDecideApproval={(id, d) => model.decideApproval(id, d)}
+                  onStopTurn={runId => model.stopExecutionTurn(runId)}
+                  onResetSession={runId => model.resetExecutionSession(runId)}
+                  onCleanupWorktree={(runId, force) => model.cleanupExecutionWorktree(runId, force)}
+                  onGetDiff={runId => model.getExecutionDiff(runId)}
+                  onOpenLegacySession={
+                    uiWorkspace
+                      ? (actorId) => {
+                          void model.ensureAgentSession(activeSummary.roomId, actorId).then((sid) => {
+                            getUiWorkspace()?.openSession(sid)
+                          })
+                        }
+                      : undefined
+                  }
                   t={t}
                 />
               )}

@@ -16,6 +16,7 @@ OpenPals (`openpals`) 是面向 DeepSeek Harness (`dsh`) 的多人多 Agent 协�
 1. **先落文档，再写代码**：在改动业务代码前，优先更新对应的现有设计文档（`docs/design/L0-architecture.md`、`L1-domain-and-protocol.md`、`L2-interfaces.md`、`development-plan.md`），或在 `docs/design/` 下新增专项设计文档并同步更新 `docs/README.md` 索引。
 2. **方案内容完整**：设计文档应包含背景与目标、核心方案（架构/协议/接口/数据结构）、边界情况与兼容性/安全考量，以及测试与验证计划。
 3. **保持多层文档一致**：遵循 `docs/README.md` 中的约束（`L2 > L1 > L0`），若改动影响多层设计，须在同一变更中同步修订相关文档，避免代码与文档脱节。
+4. **注明关联文档并同步维护**：每个设计文档须明确注明其关联的其他文档；后续修改任一设计文档时，必须核对并同步更新所有关联文档，确保所有文档内容一致、准确。
 
 ## 文档索引与 DSH 基线
 
