@@ -1,6 +1,6 @@
 {
   "name": "openpals-relay",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Stateless E2EE blind ciphertext relay for OpenPals",
   "license": "MIT",
   "type": "module",

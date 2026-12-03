@@ -1,6 +1,6 @@
 {
   "name": "openpals",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "OpenPals — Multiplayer shared rooms and multi-agent collaboration plugin for DeepSeek Harness",
   "keywords": [
     "deepseek",
