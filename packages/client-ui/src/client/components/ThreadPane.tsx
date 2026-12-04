@@ -48,6 +48,8 @@ export function ThreadPane(props: {
   readonly onReply: (bodyMd: string, opts?: { readonly suppressImplicitWake?: boolean }) => Promise<void>
   readonly onToggleStatus?: (next: ThreadStatus) => Promise<void>
   readonly onSelectTask?: (taskId: TaskId) => void
+  readonly backToInspectorLabel?: string
+  readonly onBackToInspector?: () => void
   readonly onClose: () => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
@@ -198,10 +200,9 @@ export function ThreadPane(props: {
   return (
     <section
       data-testid="thread-pane"
-      className="mp-hairline-l"
       style={{
-        width: '340px',
-        flexShrink: 0,
+        flex: 1,
+        minWidth: 0,
         background: 'var(--dsw-alias-bg-layer-1)',
         display: 'flex',
         flexDirection: 'column',
@@ -213,13 +214,27 @@ export function ThreadPane(props: {
         className="mp-hairline-b"
         style={{
           height: '52px',
-          padding: '0 14px',
+          padding: '0 12px',
           display: 'flex',
           alignItems: 'center',
-          gap: '6px',
+          gap: '8px',
           flexShrink: 0,
         }}
       >
+        {props.onBackToInspector && props.backToInspectorLabel && (
+          <button
+            type="button"
+            className="mp-back-inspector-btn"
+            data-testid="thread-back-to-inspector-btn"
+            onClick={props.onBackToInspector}
+          >
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M9.8 3.5L5.2 8L9.8 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <span>{props.backToInspectorLabel}</span>
+          </button>
+        )}
+
         <span
           style={{
             fontSize: '13px',

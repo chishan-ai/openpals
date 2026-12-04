@@ -98,6 +98,7 @@ export interface ClientRoomUiSnapshot {
   readonly activeThreadId: ThreadId | null
   readonly draftThreadRootMessageId: MessageId | null
   readonly inspectorTab: InspectorTab
+  readonly lastInspectorTab: Exclude<InspectorTab, null>
   readonly activeRoom: ActiveRoomViewState | null
   readonly searchQuery: string
   readonly searchResults: readonly MessageView[] | null
@@ -223,6 +224,7 @@ export class ClientRoomModel {
     activeThreadId: null,
     draftThreadRootMessageId: null,
     inspectorTab: 'tasks',
+    lastInspectorTab: 'tasks',
     activeRoom: null,
     searchQuery: '',
     searchResults: null,
@@ -356,14 +358,27 @@ export class ClientRoomModel {
   }
 
   startDraftThread(rootMessageId: MessageId): void {
+    const remembered = this.snapshot.inspectorTab ?? this.snapshot.lastInspectorTab
     this.update({
       activeThreadId: null,
       draftThreadRootMessageId: rootMessageId,
+      inspectorTab: null,
+      lastInspectorTab: remembered,
     })
   }
 
   selectThread(threadId: ThreadId | null): void {
-    this.update({ activeThreadId: threadId, draftThreadRootMessageId: null })
+    if (threadId !== null) {
+      const remembered = this.snapshot.inspectorTab ?? this.snapshot.lastInspectorTab
+      this.update({
+        activeThreadId: threadId,
+        draftThreadRootMessageId: null,
+        inspectorTab: null,
+        lastInspectorTab: remembered,
+      })
+    } else {
+      this.update({ activeThreadId: null, draftThreadRootMessageId: null })
+    }
     if (threadId !== null) {
       const chId = this.snapshot.activeChannelId
       const summary = this.snapshot.rooms.find(r => r.roomId === this.snapshot.activeRoomId)
@@ -393,12 +408,33 @@ export class ClientRoomModel {
   }
 
   openInspectorTab(tab: 'tasks' | 'members' | 'execution'): void {
-    if (this.snapshot.inspectorTab === tab) return
-    this.update({ inspectorTab: tab })
+    if (
+      this.snapshot.inspectorTab === tab &&
+      this.snapshot.activeThreadId === null &&
+      this.snapshot.draftThreadRootMessageId === null
+    ) {
+      return
+    }
+    this.update({
+      inspectorTab: tab,
+      lastInspectorTab: tab,
+      activeThreadId: null,
+      draftThreadRootMessageId: null,
+    })
   }
 
   setInspectorTab(tab: InspectorTab): void {
-    this.update({ inspectorTab: tab === null ? null : (this.snapshot.inspectorTab === tab ? null : tab) })
+    const next = tab === null ? null : (this.snapshot.inspectorTab === tab ? null : tab)
+    if (next !== null) {
+      this.update({
+        inspectorTab: next,
+        lastInspectorTab: next,
+        activeThreadId: null,
+        draftThreadRootMessageId: null,
+      })
+    } else {
+      this.update({ inspectorTab: null })
+    }
   }
 
   openDialog(dialog: DialogState): void {
@@ -809,7 +845,14 @@ export class ClientRoomModel {
     }
     this.update({
       selectedRunId: runId,
-      ...(openInspector && runId ? { inspectorTab: 'execution' } : {}),
+      ...(openInspector && runId
+        ? {
+            inspectorTab: 'execution' as const,
+            lastInspectorTab: 'execution' as const,
+            activeThreadId: null,
+            draftThreadRootMessageId: null,
+          }
+        : {}),
     })
     if (runId && runId !== prev) {
       this.sendRaw({ kind: 'execution.subscribe', runId })

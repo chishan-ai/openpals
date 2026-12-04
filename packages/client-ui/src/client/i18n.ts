@@ -78,6 +78,13 @@ export const zh = {
   resumeHostingBtn: '恢复托管',
   inspectorToggleTasks: '任务看板',
   inspectorToggleMembers: '成员',
+  inspectorTasksShort: '任务',
+  inspectorExecutionShort: '执行',
+  toggleSidebarCollapse: '收起房间侧栏',
+  toggleSidebarExpand: '展开房间侧栏',
+  closeSidebarDrawer: '关闭房间侧栏',
+  resizeDrawerLabel: '拖拽调整右侧面板宽度，双击重置默认宽度',
+  backToInspectorLabel: '返回',
 
   // ChannelView & Composer
   connectingBanner: '正在连接队长节点并同步端到端加密状态…',
@@ -430,6 +437,13 @@ export const en: Record<keyof typeof zh, string> = {
   resumeHostingBtn: 'Resume hosting',
   inspectorToggleTasks: 'Task board',
   inspectorToggleMembers: 'Members',
+  inspectorTasksShort: 'Tasks',
+  inspectorExecutionShort: 'Runs',
+  toggleSidebarCollapse: 'Collapse room sidebar',
+  toggleSidebarExpand: 'Expand room sidebar',
+  closeSidebarDrawer: 'Close room sidebar',
+  resizeDrawerLabel: 'Drag to resize right panel; double-click to reset width',
+  backToInspectorLabel: 'Back',
 
   // ChannelView & Composer
   connectingBanner: 'Connecting to room host and syncing end-to-end encrypted state…',

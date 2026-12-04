@@ -708,6 +708,108 @@ body[data-ds-dark-theme] .mp-segmented-item[data-active='true'] {
   animation: mp-tunnel-lock-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.mp-sidebar-toggle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--ds-transition-duration-fast, 0.1s) var(--ds-ease-in-out),
+    color var(--ds-transition-duration-fast, 0.1s) var(--ds-ease-in-out);
+}
+
+.mp-sidebar-toggle-btn:hover,
+.mp-sidebar-toggle-btn[data-active='true'] {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.mp-drawer-resize-handle {
+  width: 7px;
+  margin-left: -3px;
+  margin-right: -3px;
+  cursor: col-resize;
+  position: relative;
+  z-index: 6;
+  flex-shrink: 0;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.mp-drawer-resize-handle::after {
+  content: '';
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: transparent;
+  transition: background var(--ds-transition-duration-fast, 0.12s) var(--ds-ease-in-out);
+}
+
+.mp-drawer-resize-handle:hover::after,
+.mp-drawer-resize-handle[data-dragging='true']::after {
+  background: var(--dsw-alias-state-business-primary, #2b6cf6);
+  opacity: 0.55;
+}
+
+.mp-drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 18, 23, 0.24);
+  z-index: 24;
+}
+
+.mp-overlay-drawer-left {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  box-shadow: var(--mp-elevation-prominent);
+}
+
+.mp-overlay-drawer-right {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 25;
+  box-shadow: var(--mp-elevation-prominent);
+}
+
+.mp-back-inspector-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: none;
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+  transition: background var(--ds-transition-duration-fast, 0.1s) var(--ds-ease-in-out),
+    color var(--ds-transition-duration-fast, 0.1s) var(--ds-ease-in-out);
+}
+
+.mp-back-inspector-btn:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mp-provision-hero,
   .mp-provision-bridge,

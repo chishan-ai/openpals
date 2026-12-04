@@ -1,7 +1,9 @@
-# `OpenPals` L2 设计（v3.12）：模块接口、房间工具、控制台界面与 P0 验证
+# `OpenPals` L2 设计（v3.13）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；响应式三栏布局、DSH 宿主左侧栏自动收起与右侧单槽位互斥抽屉详见 [响应式三栏布局设计（`responsive-three-column-layout.md` v1.0）](responsive-three-column-layout.md)。
+>
+> **v3.13 说明**：承接 [响应式三栏布局设计 v1.0](responsive-three-column-layout.md)：（1）进入房间时通过可选 `ctx.layout` 幂等自动收起 DSH 宿主左侧栏，并按 `--dsh-frame-top-clearance` / `--dsh-frame-leading-clearance` 避让 macOS 红绿灯与展开控件；（2）`RoomInspector` 与 `ThreadPane` 合并为右侧单槽位互斥 `ContextDrawer`（默认 `380px`，支持 `320–520px` 拖拽调宽与本地记忆，话题顶栏提供一键返回 Inspector）；（3）新增 `wide`（`≥ 1100px`）/ `medium`（`800–1099px`）/ `narrow`（`< 800px`）三档响应式断点与可折叠精简 `RoomSidebar`（`220px` / `216px`）。
 >
 > **v3.12 说明**：承接 [L1 v6.10](L1-domain-and-protocol.md) 与 [工作空间与生命周期设计 v1.1](workspace-and-lifecycle.md)：（1）§2.2 `RoomManager` 补齐 `mounts`、`upsertRepoMount`、`removeRepoMount`；`BindAgentRequest` 与 `LocalAgentBinding` 将 `workspacePath` 改为可选并新增可选 `allowedRepoKeys`，`sharedWorkspace` 仅对非 Git（`plain_dir`）或 `direct_dir` 生效；（2）§4.2 `RoomInspector` 补齐第 3 分段「本机执行（`ExecutionDrawer`）」（含本机代码库挂载管理、内嵌审批卡片、执行流与 Diff），`BindAgentDialog` 修订为“复用房间挂载 / 首次选填 / 支持纯讨论型 Agent / 废弃 Git 共享目录冲突警告”。
 >
@@ -663,12 +665,13 @@ export const inject = ['slots', 'locale', 'connection', 'layout', 'sidebarRightT
 RoomWorkspacePage（main[key='multiplayer']）
 ├── 无房间时：EmptyState        双卡片引导（Captain 开房 / Peer 入房 + 安全 CLI 命令复制 + E2EE 说明）
 └── 有房间时：
-    ├── RoomSidebar             顶部 RoomSwitcher（多房间下拉切换 MenuSurface + 未读/待配对角标 + 开房/加入/停服/退房）；频道列表（含分频道未读数）；“我的本机 Agent”（含打开本机执行抽屉、解绑、仅 direct_dir/plain_dir 共享提示）；在线成员预览
+    ├── RoomSidebar             可折叠精简侧栏（宽屏 220px / 中屏 216px / 窄屏 240px 浮层抽屉，自动适配 macOS 48px 顶部安全区）；顶部 RoomSwitcher（多房间下拉切换 MenuSurface + 未读/待配对角标 + 开房/加入/停服/退房）；频道列表（含分频道未读数）；“我的本机 Agent”；在线成员预览
     ├── RoomMain
-    │   ├── RoomHeader          当前频道名、同步状态胶囊（含已停止托管恢复入口）、全文搜索浮层、签发邀请按钮；待配对 SAS 提示横幅
-    │   ├── ChannelView         消息流（区分人类 R20 气泡与 Agent R16 卡片、讨论串回复胶囊、流内 AgentActivityBanner 与 6 跳熔断提示）+ R28 悬浮输入框（@ 上浮补全菜单、关联任务胶囊、快捷动作菜单）
-    │   └── ThreadPane          展开的讨论串（原消息摘要、关联任务交接卡、预算熔断提示、标为已解决）
-    └── RoomInspector           顶部 SegmentedControl 切换：任务看板 / 成员 / 本机执行（含未决审批角标；TODO [P2.2]：后续补充共享记忆 MemoryPanel）
+    │   ├── RoomHeader          左侧 RoomSidebar 折叠按钮、当前频道名、同步状态胶囊、紧凑右侧抽屉入口胶囊（任务/成员/执行）、全文搜索浮层、签发邀请按钮
+    │   └── ChannelView         消息流（区分人类 R20 气泡与 Agent R16 卡片、讨论串回复胶囊、流内 AgentActivityBanner 与 6 跳熔断提示）+ R28 悬浮输入框（@ 上浮补全菜单、关联任务胶囊、快捷动作菜单）
+    └── ContextDrawer           右侧单槽位互斥抽屉（默认 380px，左侧拖拽手柄支持 320–520px 调宽；中窄屏浮层覆盖）：
+        ├── ThreadPane          展开的讨论串（顶部含「← 返回 Inspector」快捷切回、原消息摘要、关联任务交接卡、预算熔断提示、标为已解决）
+        └── RoomInspector       顶部 SegmentedControl 切换：任务看板 / 成员 / 本机执行（含未决审批角标；TODO [P2.2]：后续补充共享记忆 MemoryPanel）
         ├── TaskBoard           按进行中 / 待审核·待处理 / 已完成·已取消（可折叠）分组；R16 卡片显示负责人、依赖、写入范围重叠警告、Git 引用
         ├── MemberPanel         分“人类成员”（含公钥指纹、挂载计数、队长移除节点）与“私有 Agent”（本机 Agent 展示挂载/隔离状态与今日 Token 预算进度条；远端 Agent 按本机主权原则仅展示职责与活动态）
         └── ExecutionDrawer     仅本机主人可见：置顶本机审批卡片、房间级「本机代码库挂载」配置（新增/编辑/移除与隔离策略）、当前 Run（Lobby 只读 / Task Worktree）实时流、Diff 预览与生命周期控制（Stop Turn / Reset Session / Cleanup Worktree）

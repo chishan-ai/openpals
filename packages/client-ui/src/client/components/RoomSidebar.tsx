@@ -40,7 +40,10 @@ export function RoomSidebar(props: {
   readonly channelUnread: Readonly<Record<string, number>>
   readonly bindings: readonly LocalAgentBinding[]
   readonly online: boolean
-  readonly compact?: boolean
+  readonly width?: number
+  readonly topClearance?: boolean
+  readonly isOverlay?: boolean
+  readonly onCloseOverlay?: () => void
   readonly onSelectRoom: (roomId: RoomId) => void
   readonly onOpenHost: () => void
   readonly onOpenJoin: () => void
@@ -78,20 +81,47 @@ export function RoomSidebar(props: {
     }
   }
 
+  const sidebarWidth = props.width ?? 220
+
   return (
     <aside
       data-testid="room-sidebar"
-      className="mp-hairline-r mp-scroll"
+      data-overlay={props.isOverlay ? 'true' : 'false'}
+      className={`mp-hairline-r mp-scroll${props.isOverlay ? ' mp-overlay-drawer-left' : ''}`}
       style={{
-        width: props.compact ? '236px' : '252px',
+        width: `${sidebarWidth}px`,
         flexShrink: 0,
         background: 'var(--dsw-specific-sidebar-fill)',
         display: 'flex',
         flexDirection: 'column',
         padding: '12px',
+        paddingTop: props.topClearance ? 'max(12px, var(--dsh-frame-top-clearance, 0px))' : '12px',
         gap: '14px',
+        height: '100%',
       }}
     >
+      {props.isOverlay && props.onCloseOverlay && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            marginTop: '-6px',
+            marginBottom: '-6px',
+          }}
+        >
+          <button
+            type="button"
+            className="mp-icon-close-btn"
+            data-testid="close-sidebar-overlay-btn"
+            aria-label={props.t('closeSidebarDrawer')}
+            onClick={props.onCloseOverlay}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* Top Multi-Room Switcher */}
       <RoomSwitcher
         rooms={props.rooms}

@@ -44,18 +44,26 @@ export function RoomHeader(props: {
   readonly channelName: string
   readonly lastAppliedSeq: number
   readonly inspectorTab: InspectorTab
+  readonly rightDrawerOpen: boolean
+  readonly sidebarOpen: boolean
+  readonly leadingClearance?: boolean
+  readonly narrow?: boolean
+  readonly taskCount: number
+  readonly memberCount: number
+  readonly approvalCount: number
   readonly searchQuery: string
   readonly searchResults: readonly MessageView[] | null
   readonly searchBusy: boolean
   readonly actors: readonly ActorView[]
   readonly channels: readonly ChannelView[]
+  readonly onToggleSidebar: () => void
   readonly onSearch: (query: string) => Promise<unknown>
   readonly onClearSearch: () => void
   readonly onJumpToMessage: (channelId: ChannelId, threadId?: ThreadId) => void
   readonly onOpenInvite: () => void
   readonly onLeaveOrStop: () => void
   readonly onResumeHosting?: () => void
-  readonly onOpenInspector: (tab: 'tasks' | 'members') => void
+  readonly onOpenInspector: (tab: 'tasks' | 'members' | 'execution') => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const { summary, t } = props
@@ -81,7 +89,10 @@ export function RoomHeader(props: {
         className="mp-hairline-b"
         style={{
           height: '52px',
-          padding: '0 18px',
+          paddingLeft: props.leadingClearance
+            ? 'calc(var(--dsh-frame-leading-clearance, 0px) + 12px)'
+            : '14px',
+          paddingRight: '16px',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -89,7 +100,22 @@ export function RoomHeader(props: {
           background: 'var(--dsw-alias-bg-base)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, overflow: 'hidden' }}>
+          <button
+            type="button"
+            className="mp-sidebar-toggle-btn"
+            data-testid="toggle-sidebar-btn"
+            data-active={props.sidebarOpen ? 'true' : 'false'}
+            aria-label={props.sidebarOpen ? t('toggleSidebarCollapse') : t('toggleSidebarExpand')}
+            title={props.sidebarOpen ? t('toggleSidebarCollapse') : t('toggleSidebarExpand')}
+            onClick={props.onToggleSidebar}
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="2.25" stroke="currentColor" strokeWidth="1.3" />
+              <path d="M5.75 2.5V13.5" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+          </button>
+
           <span
             className="mp-mono"
             data-testid="header-channel-name"
@@ -105,36 +131,41 @@ export function RoomHeader(props: {
             # {props.channelName}
           </span>
 
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              height: '24px',
-              padding: '0 10px',
-              borderRadius: '999px',
-              background: 'var(--dsw-alias-bg-module-platform)',
-              color: 'var(--dsw-alias-label-secondary)',
-              fontSize: '12px',
-              lineHeight: '18px',
-              minWidth: 0,
-              overflow: 'hidden',
-            }}
-          >
-            <StateDot state={connectionToDotState(summary.connection)} size={6} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{statusPillText}</span>
-          </span>
+          {!props.narrow && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                height: '24px',
+                padding: '0 10px',
+                borderRadius: '999px',
+                background: 'var(--dsw-alias-bg-module-platform)',
+                color: 'var(--dsw-alias-label-secondary)',
+                fontSize: '12px',
+                lineHeight: '18px',
+                minWidth: 0,
+                overflow: 'hidden',
+              }}
+            >
+              <StateDot state={connectionToDotState(summary.connection)} size={6} />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{statusPillText}</span>
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          {/* When Inspector is collapsed, surface re-open pills here so toggle-tasks-btn is always accessible */}
-          {props.inspectorTab === null && (
+          {/* When Right ContextDrawer is collapsed, surface compact re-open pills */}
+          {!props.rightDrawerOpen && (
             <>
               <Pill data-testid="toggle-tasks-btn" onClick={() => props.onOpenInspector('tasks')}>
-                {t('inspectorToggleTasks')}
+                {props.taskCount > 0 ? `${t('inspectorTasksShort')} ${props.taskCount}` : t('inspectorToggleTasks')}
               </Pill>
               <Pill data-testid="toggle-members-btn" onClick={() => props.onOpenInspector('members')}>
-                {t('inspectorToggleMembers')}
+                {props.memberCount > 0 ? `${t('inspectorToggleMembers')} ${props.memberCount}` : t('inspectorToggleMembers')}
+              </Pill>
+              <Pill data-testid="toggle-execution-btn" onClick={() => props.onOpenInspector('execution')}>
+                {props.approvalCount > 0 ? `${t('inspectorExecutionShort')} (${props.approvalCount})` : t('inspectorExecutionShort')}
               </Pill>
             </>
           )}
