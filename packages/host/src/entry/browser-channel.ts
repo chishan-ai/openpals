@@ -460,7 +460,8 @@ export class BrowserChannel {
             handle: frame.handle,
             displayName: frame.displayName,
             roleSummary: frame.roleSummary,
-            workspacePath: frame.workspacePath,
+            ...(frame.workspacePath === undefined ? {} : { workspacePath: frame.workspacePath }),
+            ...(frame.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: frame.allowedRepoKeys }),
             ...(frame.agentPreset === undefined ? {} : { agentPreset: frame.agentPreset }),
             ...(frame.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: frame.dailyTokenLimit }),
           })

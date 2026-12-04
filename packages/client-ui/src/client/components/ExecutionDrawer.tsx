@@ -8,6 +8,7 @@ import type {
   ExecutionStreamEvent,
   LocalRepoMount,
   PendingApprovalView,
+  RepoKey,
 } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
 
@@ -38,6 +39,9 @@ export function ExecutionDrawer(props: {
   readonly onResetSession: (runId: string) => Promise<unknown>
   readonly onCleanupWorktree: (runId: string, force?: boolean) => Promise<{ cleaned: boolean; dirty: boolean; reason?: string }>
   readonly onGetDiff: (runId: string) => Promise<ExecutionDiffSummary>
+  readonly onAddMount?: () => void
+  readonly onEditMount?: (mount: LocalRepoMount) => void
+  readonly onRemoveMount?: (repoKey: RepoKey) => Promise<boolean>
   readonly onOpenLegacySession?: (actorId: ActorId) => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
@@ -188,48 +192,97 @@ export function ExecutionDrawer(props: {
         </section>
       )}
 
-      {/* 2. Local Repo Mounts Summary */}
-      {props.mounts.length > 0 && (
-        <section style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--dsw-alias-label-tertiary)' }}>
+      {/* 2. Local Repo Mounts Management */}
+      <section data-testid="execution-repo-mounts" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <span style={{ fontSize: '11.5px', fontWeight: 500, color: 'var(--dsw-alias-label-secondary)' }}>
             {props.t('executionRepoMountTitle')}
+          </span>
+          {props.onAddMount && (
+            <Button size="sm" variant="outline" data-testid="execution-add-mount-btn" onClick={props.onAddMount}>
+              {props.t('mountAddBtn')}
+            </Button>
+          )}
+        </div>
+        {props.mounts.length === 0 ? (
+          <div style={{ fontSize: '11.5px', color: 'var(--dsw-alias-label-tertiary)', padding: '6px 8px', borderRadius: '8px', background: 'var(--dsw-alias-bg-layer-1)', border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)' }}>
+            {props.t('executionRepoMountEmpty')}
           </div>
-          {props.mounts.map(m => (
+        ) : (
+          props.mounts.map(m => (
             <div
               key={`${m.roomId}:${m.repoKey}`}
+              data-testid={`execution-mount-${m.repoKey}`}
               style={{
-                padding: '6px 8px',
-                borderRadius: '8px',
+                padding: '8px 10px',
+                borderRadius: '10px',
                 background: 'var(--dsw-alias-bg-layer-1)',
                 border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
                 display: 'flex',
-                alignItems: 'center',
-                gap: '6px',
+                flexDirection: 'column',
+                gap: '4px',
                 fontSize: '11.5px',
               }}
             >
-              <span className="mp-mono" style={{ fontWeight: 500 }}>{m.repoKey}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span className="mp-mono" style={{ fontWeight: 500 }}>{m.repoKey}</span>
+                <Tag tone={m.isolationMode === 'auto_worktree' ? 'success' : 'neutral'}>
+                  {m.isolationMode === 'auto_worktree' ? props.t('executionWorktreeBadge') : m.vcsKind}
+                </Tag>
+                <span style={{ flex: 1 }} />
+                {props.onEditMount && (
+                  <button
+                    type="button"
+                    data-testid={`execution-edit-mount-${m.repoKey}`}
+                    onClick={() => props.onEditMount?.(m)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      padding: '0 2px',
+                      fontSize: '11px',
+                      fontWeight: 500,
+                      color: 'var(--dsw-alias-state-business-primary)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {props.t('mountEditBtn')}
+                  </button>
+                )}
+                {props.onRemoveMount && (
+                  <button
+                    type="button"
+                    data-testid={`execution-remove-mount-${m.repoKey}`}
+                    onClick={() => void props.onRemoveMount?.(m.repoKey)}
+                    style={{
+                      border: 'none',
+                      background: 'transparent',
+                      padding: '0 2px',
+                      fontSize: '11px',
+                      color: 'var(--dsw-alias-label-tertiary)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {props.t('mountRemoveBtn')}
+                  </button>
+                )}
+              </div>
               <span
                 className="mp-mono"
                 title={m.localPath}
                 style={{
-                  flex: 1,
-                  minWidth: 0,
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
+                  fontSize: '11px',
                   color: 'var(--dsw-alias-label-secondary)',
                 }}
               >
                 {m.localPath}
               </span>
-              <Tag tone={m.isolationMode === 'auto_worktree' ? 'success' : 'neutral'}>
-                {m.isolationMode === 'auto_worktree' ? props.t('executionWorktreeBadge') : m.vcsKind}
-              </Tag>
             </div>
-          ))}
-        </section>
-      )}
+          ))
+        )}
+      </section>
 
       {/* 3. Execution Runs Selector */}
       {props.runs.length === 0 ? (

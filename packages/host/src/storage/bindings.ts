@@ -8,6 +8,7 @@ import {
   type ActorId,
   type Handle,
   type LocalAgentBinding,
+  type RepoKey,
   type RoomId,
 } from 'openpals-protocol'
 import { z } from 'zod'
@@ -20,7 +21,7 @@ const PersistedBindingEntrySchema = z.object({
   displayName: z.string().min(1).max(80).optional(),
   roleSummary: z.string().max(500),
   sessionId: z.string().min(1).max(200),
-  workspacePath: z.string().min(1).max(1024),
+  workspacePath: z.string().min(1).max(1024).optional(),
   agentPreset: z.string().min(1).max(120).optional(),
   allowedRepoKeys: z.array(RepoKeySchema).optional(),
   memoryFilePath: z.string().min(1).max(1024).optional(),
@@ -35,7 +36,7 @@ const BindingsFileSchema = z.object({
   bindings: z.array(PersistedBindingEntrySchema),
 })
 
-function canonicalWorkspacePath(rawPath: string): string {
+export function canonicalWorkspacePath(rawPath: string): string {
   const abs = resolve(rawPath)
   if (existsSync(abs)) {
     try {
@@ -66,6 +67,23 @@ export class AgentBindingsStore {
   readonly baseDir: string
   private readonly byKey = new Map<string, PersistedAgentBinding>()
   private readonly bySessionId = new Map<string, PersistedAgentBinding>()
+  private autoWorktreeChecker?: (roomId: RoomId, canonicalPath: string) => boolean
+
+  setAutoWorktreeChecker(fn: (roomId: RoomId, canonicalPath: string) => boolean): void {
+    this.autoWorktreeChecker = fn
+  }
+
+  ensureAgentDir(roomId: RoomId, actorId: ActorId): string {
+    const dir = join(this.baseDir, 'agents', roomId, actorId)
+    if (!existsSync(dir)) {
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 })
+      } catch {
+        // ignore fs error
+      }
+    }
+    return dir
+  }
 
   constructor(baseDir: string) {
     this.baseDir = baseDir
@@ -155,7 +173,8 @@ export class AgentBindingsStore {
     displayName?: string
     roleSummary: string
     sessionId?: string
-    workspacePath: string
+    workspacePath?: string
+    allowedRepoKeys?: RepoKey[]
     agentPreset?: string
     dailyTokenLimit?: number
   }): LocalAgentBinding {
@@ -170,6 +189,8 @@ export class AgentBindingsStore {
       )
     }
 
+    const trimmedWorkspace = input.workspacePath?.trim()
+    const resolvedWorkspace = trimmedWorkspace ? resolve(trimmedWorkspace) : undefined
     const validated = PersistedBindingEntrySchema.parse({
       roomId: input.roomId,
       actorId: input.actorId,
@@ -177,7 +198,8 @@ export class AgentBindingsStore {
       ...(input.displayName === undefined ? {} : { displayName: input.displayName }),
       roleSummary: input.roleSummary,
       sessionId,
-      workspacePath: resolve(input.workspacePath),
+      ...(resolvedWorkspace === undefined ? {} : { workspacePath: resolvedWorkspace }),
+      ...(input.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: input.allowedRepoKeys }),
       memoryFilePath: prev?.memoryFilePath ?? this.defaultMemoryFilePath(input.roomId, input.actorId),
       ...(input.agentPreset === undefined ? {} : { agentPreset: input.agentPreset }),
       ...(input.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: input.dailyTokenLimit }),
@@ -247,7 +269,9 @@ export class AgentBindingsStore {
   private computeSharedCanonicalPaths(): Set<string> {
     const counts = new Map<string, number>()
     for (const b of this.byKey.values()) {
+      if (!b.workspacePath) continue
       const canon = canonicalWorkspacePath(b.workspacePath)
+      if (this.autoWorktreeChecker?.(b.roomId, canon)) continue
       counts.set(canon, (counts.get(canon) ?? 0) + 1)
     }
     const shared = new Set<string>()
@@ -264,6 +288,12 @@ export class AgentBindingsStore {
   ): LocalAgentBinding {
     const todayUtc = new Date(nowMs).toISOString().slice(0, 10)
     const tokensUsedToday = item.budgetDayUtc === todayUtc ? item.tokensUsedToday : 0
+    const canon = item.workspacePath ? canonicalWorkspacePath(item.workspacePath) : undefined
+    const sharedWorkspace = Boolean(
+      canon
+      && !this.autoWorktreeChecker?.(item.roomId, canon)
+      && sharedCanonicalPaths.has(canon),
+    )
     return {
       roomId: item.roomId,
       actorId: item.actorId,
@@ -271,11 +301,12 @@ export class AgentBindingsStore {
       ...(item.displayName === undefined ? {} : { displayName: item.displayName }),
       roleSummary: item.roleSummary,
       sessionId: item.sessionId,
-      workspacePath: item.workspacePath,
+      ...(item.workspacePath === undefined ? {} : { workspacePath: item.workspacePath }),
+      ...(item.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: item.allowedRepoKeys }),
       ...(item.agentPreset === undefined ? {} : { agentPreset: item.agentPreset }),
       ...(item.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: item.dailyTokenLimit }),
       tokensUsedToday,
-      sharedWorkspace: sharedCanonicalPaths.has(canonicalWorkspacePath(item.workspacePath)),
+      sharedWorkspace,
     }
   }
 

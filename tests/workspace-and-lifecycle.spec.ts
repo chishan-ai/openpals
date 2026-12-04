@@ -1,9 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ActorId, Handle, RoomId, TaskId } from 'openpals-protocol'
+import {
+  BrowserUpstreamFrameSchema,
+  type ActorId,
+  type Handle,
+  type RepoKey,
+  type RoomId,
+  type TaskId,
+} from 'openpals-protocol'
 import {
   AgentBindingsStore,
   cleanupTaskWorktree,
@@ -208,5 +215,95 @@ describe('Workspace, Task Worktree & Agent Lifecycle (RFC)', () => {
     expect(cleanCleanup.cleaned).toBe(true)
     expect(cleanCleanup.dirty).toBe(false)
     expect(existsSync(wt2Path)).toBe(false)
+  })
+
+  it('supports discussion-only agents without workspacePath, allowedRepoKeys, and suppresses sharedWorkspace on auto_worktree mounts', () => {
+    const baseDir = makeTempDir('openpals-optional-ws-')
+    const gitRepo = initTempGitRepo()
+    const plainDir = makeTempDir('openpals-plain-dir-')
+    const roomId = 'room_01967a8f000070008000000000000009' as RoomId
+
+    // Protocol frame accepts omitted workspacePath and optional allowedRepoKeys
+    const discussionFrame = BrowserUpstreamFrameSchema.parse({
+      kind: 'registry.bind_local_agent',
+      reqId: 'req_1',
+      roomId,
+      handle: '小林',
+      displayName: '@小林',
+      roleSummary: '负责需求评审与讨论',
+    })
+    expect(discussionFrame.kind).toBe('registry.bind_local_agent')
+    if (discussionFrame.kind === 'registry.bind_local_agent') {
+      expect(discussionFrame.workspacePath).toBeUndefined()
+    }
+
+    const multiRepoFrame = BrowserUpstreamFrameSchema.parse({
+      kind: 'registry.bind_local_agent',
+      reqId: 'req_2',
+      roomId,
+      handle: '知夏',
+      displayName: '@知夏',
+      roleSummary: 'Web UI',
+      allowedRepoKeys: ['web', 'shared-ui'],
+    })
+    if (multiRepoFrame.kind === 'registry.bind_local_agent') {
+      expect(multiRepoFrame.allowedRepoKeys).toEqual(['web', 'shared-ui'])
+    }
+
+    const mounts = new RepoMountsStore(baseDir)
+    const gitMount = mounts.upsert({ roomId, repoKey: 'default' as RepoKey, localPath: gitRepo })
+    expect(gitMount.isolationMode).toBe('auto_worktree')
+
+    const store = new AgentBindingsStore(baseDir)
+    store.setAutoWorktreeChecker((rid, canon) =>
+      mounts.listForRoom(rid).some(m => m.isolationMode === 'auto_worktree' && realpathSync(m.localPath) === canon),
+    )
+
+    // 1. Discussion-only agent (no workspacePath)
+    const b1 = store.upsert({
+      roomId,
+      actorId: 'act_01967a8f000070008000000000000011' as ActorId,
+      handle: '小林' as Handle,
+      roleSummary: '需求讨论',
+    })
+    expect(b1.workspacePath).toBeUndefined()
+    expect(b1.sharedWorkspace).toBe(false)
+
+    // 2. Two agents on the same Git auto_worktree repo -> sharedWorkspace stays false
+    const b2 = store.upsert({
+      roomId,
+      actorId: 'act_01967a8f000070008000000000000012' as ActorId,
+      handle: '阿杰' as Handle,
+      roleSummary: '后端',
+      workspacePath: gitRepo,
+      allowedRepoKeys: ['default' as RepoKey],
+    })
+    const b3 = store.upsert({
+      roomId,
+      actorId: 'act_01967a8f000070008000000000000013' as ActorId,
+      handle: '知夏' as Handle,
+      roleSummary: '前端',
+      workspacePath: gitRepo,
+    })
+    expect(b2.allowedRepoKeys).toEqual(['default'])
+    expect(b3.sharedWorkspace).toBe(false)
+    expect(store.get(roomId, b2.actorId)?.sharedWorkspace).toBe(false)
+
+    // 3. Two agents on the same non-Git plain directory -> sharedWorkspace is true
+    store.upsert({
+      roomId,
+      actorId: 'act_01967a8f000070008000000000000014' as ActorId,
+      handle: 'doc1' as Handle,
+      roleSummary: '文档1',
+      workspacePath: plainDir,
+    })
+    const b5 = store.upsert({
+      roomId,
+      actorId: 'act_01967a8f000070008000000000000015' as ActorId,
+      handle: 'doc2' as Handle,
+      roleSummary: '文档2',
+      workspacePath: plainDir,
+    })
+    expect(b5.sharedWorkspace).toBe(true)
   })
 })

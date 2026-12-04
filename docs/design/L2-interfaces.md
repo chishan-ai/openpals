@@ -1,7 +1,9 @@
-# `OpenPals` L2 设计（v3.11）：模块接口、房间工具、控制台界面与 P0 验证
+# `OpenPals` L2 设计（v3.12）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager` 及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+>
+> **v3.12 说明**：承接 [L1 v6.10](L1-domain-and-protocol.md) 与 [工作空间与生命周期设计 v1.1](workspace-and-lifecycle.md)：（1）§2.2 `RoomManager` 补齐 `mounts`、`upsertRepoMount`、`removeRepoMount`；`BindAgentRequest` 与 `LocalAgentBinding` 将 `workspacePath` 改为可选并新增可选 `allowedRepoKeys`，`sharedWorkspace` 仅对非 Git（`plain_dir`）或 `direct_dir` 生效；（2）§4.2 `RoomInspector` 补齐第 3 分段「本机执行（`ExecutionDrawer`）」（含本机代码库挂载管理、内嵌审批卡片、执行流与 Diff），`BindAgentDialog` 修订为“复用房间挂载 / 首次选填 / 支持纯讨论型 Agent / 废弃 Git 共享目录冲突警告”。
 >
 > **v3.11 说明**：承接 [L1 v6.9](L1-domain-and-protocol.md) 与 [对话流与话题协作设计](conversation-and-threading.md) Phase 1：（1）`AgentBridge` 唤醒合并分桶修正为 `taskId ?? threadId ?? (channelId + senderActorId)`（保留同一人 2 秒连发合并，同时隔离不同人发起的频道根话题），信封展示 `messageId`，`ClaimedTurnContext` 记录 `triggerMessageId`；（2）`room_send_message` 增加可选 `post_to_channel` 逃生口，由频道根消息唤醒且未显式指定目标时默认自动携带 `replyToMessageId = turnCtx.triggerMessageId` 落入话题；（3）`room:policy` 补充自动话题回复与多 Agent 显式 `@` 说明。
 >
@@ -124,6 +126,8 @@ interface RoomManager {
   readonly rooms: Observable<readonly LocalRoomSummary[]>
   /** 本机所有 Agent 绑定 */
   readonly bindings: Observable<readonly LocalAgentBinding[]>
+  /** 本机所有房间的代码库挂载映射（仅本机私有，不跨机广播） */
+  readonly mounts: Observable<readonly LocalRepoMount[]>
 
   /** 同名房间存在则重开，否则新建；返回该房间及一张新邀请 */
   hostRoom(req: { name: string; mode: 'direct' | 'tunnel' | 'relay'; relayUrl?: string }): Promise<{ roomId: RoomId; invite: string }>
@@ -141,12 +145,15 @@ interface RoomManager {
   /** 队长：踢出节点，吊销凭证并换中继门令牌 */
   kickNode(roomId: RoomId, nodeId: NodeId): Promise<void>
 
-  /** 绑定本机 Agent 到房间：注册 Actor + 预留稳定专用 SessionId（首次收到唤醒或主人从房间侧栏点“打开会话”时惰性建会话） */
+  /** 绑定本机 Agent 到房间：注册 Actor + 持久化身份档案（若房间尚无 default 挂载且 req 传入 workspacePath，则同步写入 default LocalRepoMount） */
   bindAgent(req: BindAgentRequest): Promise<LocalAgentBinding>
   unbindAgent(roomId: RoomId, actorId: ActorId): Promise<void>
-  /** 前端点击“打开会话”时调用：若预留 Session 尚未落盘则立即惰性创建（blank 期间暂不挂工作区），返回可被 uiWorkspace.openSession 打开的 SessionId */
+  /** 新增或更新房间的本机代码库挂载（自动探测 .git 并设置默认隔离策略） */
+  upsertRepoMount(req: { roomId: RoomId; repoKey: RepoKey; localPath: string; isolationMode?: RepoIsolationMode; allowLobbyWrite?: boolean; setupCommand?: string }): LocalRepoMount
+  removeRepoMount(roomId: RoomId, repoKey: RepoKey): void
+  /** 前端高级调试“打开独立会话”时调用：若预留 Session 尚未落盘则立即惰性创建，返回可打开的 SessionId */
   ensureAgentSession(roomId: RoomId, actorId: ActorId): Promise<{ sessionId: SessionId }>
-  /** 读取本机 DSH `workspaceRegistry` 与历史已绑定工作区目录（去重保序），供添加弹窗默认预选 */
+  /** 读取本机 DSH `workspaceRegistry` 与历史已绑定/已挂载目录（去重保序），供房间挂载配置与首次添加弹窗预选 */
   listLocalWorkspaces(): LocalWorkspaceSummary[]
   /** 推进本机在该房间的已读游标 lastReadSeq，重算并广播 unreadCount / mentionCount */
   markRoomRead(roomId: RoomId, upToSeq: number): void
@@ -162,7 +169,10 @@ interface BindAgentRequest {
   handle: Handle
   displayName: string
   roleSummary: string
-  workspacePath: string
+  /** 可选：仅在房间尚未配置 LocalRepoMount 且希望顺手关联目录时传入；留空则复用房间挂载或创建纯讨论型 Agent */
+  workspacePath?: string
+  /** 可选：限制该 Agent 可访问的房间逻辑仓库集合；省略表示允许访问该房间全部已挂载仓库 */
+  allowedRepoKeys?: RepoKey[]
   agentPreset?: string
   dailyTokenLimit?: number
 }
@@ -173,12 +183,14 @@ interface LocalAgentBinding {
   handle: Handle
   roleSummary: string
   sessionId: SessionId
-  workspacePath: string
+  /** 历史/回退目录；新架构下优先使用房间 LocalRepoMount，纯讨论型 Agent 可为空 */
+  workspacePath?: string
+  allowedRepoKeys?: RepoKey[]
   agentPreset?: string
   dailyTokenLimit?: number
   /** 当前 UTC 自然日本机已消耗 Token（仅本机可见，不跨网广播） */
   tokensUsedToday?: number
-  /** 同一 workspacePath 被其他活跃绑定使用时为 true，界面据此提示改用 worktree */
+  /** 仅当使用非 Git（plain_dir）或 direct_dir 且同一物理目录被多个活跃绑定共享时为 true；Git auto_worktree 下恒为 false */
   sharedWorkspace: boolean
 }
 ```
@@ -651,16 +663,17 @@ export const inject = ['slots', 'locale', 'connection', 'layout', 'sidebarRightT
 RoomWorkspacePage（main[key='multiplayer']）
 ├── 无房间时：EmptyState        双卡片引导（Captain 开房 / Peer 入房 + 安全 CLI 命令复制 + E2EE 说明）
 └── 有房间时：
-    ├── RoomSidebar             顶部 RoomSwitcher（多房间下拉切换 MenuSurface + 未读/待配对角标 + 开房/加入/停服/退房）；频道列表（含分频道未读数）；“我的本机 Agent”（含打开会话、解绑、共享工作区警告）；在线成员预览
+    ├── RoomSidebar             顶部 RoomSwitcher（多房间下拉切换 MenuSurface + 未读/待配对角标 + 开房/加入/停服/退房）；频道列表（含分频道未读数）；“我的本机 Agent”（含打开本机执行抽屉、解绑、仅 direct_dir/plain_dir 共享提示）；在线成员预览
     ├── RoomMain
     │   ├── RoomHeader          当前频道名、同步状态胶囊（含已停止托管恢复入口）、全文搜索浮层、签发邀请按钮；待配对 SAS 提示横幅
     │   ├── ChannelView         消息流（区分人类 R20 气泡与 Agent R16 卡片、讨论串回复胶囊、流内 AgentActivityBanner 与 6 跳熔断提示）+ R28 悬浮输入框（@ 上浮补全菜单、关联任务胶囊、快捷动作菜单）
     │   └── ThreadPane          展开的讨论串（原消息摘要、关联任务交接卡、预算熔断提示、标为已解决）
-    └── RoomInspector           顶部 SegmentedControl 切换：任务看板 / 成员（TODO [P2.2]：后续补充第 3 分段“共享记忆 MemoryPanel”）
+    └── RoomInspector           顶部 SegmentedControl 切换：任务看板 / 成员 / 本机执行（含未决审批角标；TODO [P2.2]：后续补充共享记忆 MemoryPanel）
         ├── TaskBoard           按进行中 / 待审核·待处理 / 已完成·已取消（可折叠）分组；R16 卡片显示负责人、依赖、写入范围重叠警告、Git 引用
-        └── MemberPanel         分“人类成员”（含公钥指纹、挂载计数、队长移除节点）与“私有 Agent”（本机 Agent 展示工作区状态与今日 Token 预算进度条；远端 Agent 按本机主权原则仅展示职责与活动态）
+        ├── MemberPanel         分“人类成员”（含公钥指纹、挂载计数、队长移除节点）与“私有 Agent”（本机 Agent 展示挂载/隔离状态与今日 Token 预算进度条；远端 Agent 按本机主权原则仅展示职责与活动态）
+        └── ExecutionDrawer     仅本机主人可见：置顶本机审批卡片、房间级「本机代码库挂载」配置（新增/编辑/移除与隔离策略）、当前 Run（Lobby 只读 / Task Worktree）实时流、Diff 预览与生命周期控制（Stop Turn / Reset Session / Cleanup Worktree）
 
-对话框（420px R28 无描边环阴影）：HostRoomDialog、JoinRoomDialog、InviteDialog（有效期/席位配额、签发与作废轮换 PSK）、PairingDialog（双端 6 位配对码、公钥指纹与倒计时）、BindAgentDialog（含宿主 Role Preset 选择与沙箱锁定提示）
+对话框（420px R28 无描边环阴影）：HostRoomDialog、JoinRoomDialog、InviteDialog（有效期/席位配额、签发与作废轮换 PSK）、PairingDialog（双端 6 位配对码、公钥指纹与倒计时）、BindAgentDialog（Agent 名字 + 选填职责 + 按房间 LocalRepoMount 三态自适应：已有挂载直接复用只读展示、多挂载可选可访问范围、无挂载时提供选填首次关联目录并支持创建纯讨论型 Agent；废弃 Git 共享目录冲突警告，详见 [workspace-and-lifecycle.md §4.4](workspace-and-lifecycle.md)）
 右侧标签页（P2.4）：RoomThreadTab（显示某 Thread，可直接回复）
 ```
 

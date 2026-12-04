@@ -204,14 +204,16 @@ export class AgentBridge {
     handle: Handle
     displayName?: string
     roleSummary: string
-    workspacePath: string
+    workspacePath?: string
+    allowedRepoKeys?: RepoKey[]
     agentPreset?: string
     dailyTokenLimit?: number
   }): LocalAgentBinding {
     const binding = this.store.upsert(input)
     // Ensure a default Lobby ExecutionRun exists for this bound agent
     const mount = this.repoMounts.get(input.roomId, 'default')
-    const lobbyReadOnly = Boolean(
+    const hasDir = Boolean(mount?.localPath ?? binding.workspacePath)
+    const lobbyReadOnly = !hasDir || Boolean(
       mount && mount.vcsKind === 'git' && mount.isolationMode === 'auto_worktree' && !mount.allowLobbyWrite,
     )
     this.executions.upsert({
@@ -220,7 +222,7 @@ export class AgentBridge {
       handle: binding.handle,
       scope: 'lobby',
       sessionId: binding.sessionId,
-      cwd: mount?.localPath ?? binding.workspacePath,
+      cwd: mount?.localPath ?? binding.workspacePath ?? this.store.ensureAgentDir(input.roomId, input.actorId),
       isolationMode: mount?.isolationMode,
       readOnly: lobbyReadOnly,
       status: 'idle',
@@ -428,7 +430,7 @@ export class AgentBridge {
     const lobbyRunId = buildExecutionRunId(roomId, actorId, 'lobby')
     const run = this.executions.get(lobbyRunId)
     const sessionId = brandSessionId(run?.sessionId ?? persisted.sessionId)
-    const cwd = run?.cwd ?? persisted.workspacePath
+    const cwd = run?.cwd ?? persisted.workspacePath ?? this.store.ensureAgentDir(roomId, actorId)
     const { agent } = await ensureRoomSession(this.ctx, {
       sessionId,
       workspacePath: cwd,
@@ -702,7 +704,7 @@ export class AgentBridge {
 
     const { roomId, actorId } = persisted
     const effectiveRunId = run?.runId ?? buildExecutionRunId(roomId, actorId, 'lobby')
-    const effectiveCwd = run?.worktreePath ?? run?.cwd ?? persisted.workspacePath
+    const effectiveCwd = run?.worktreePath ?? run?.cwd ?? persisted.workspacePath ?? this.store.ensureAgentDir(roomId, actorId)
 
     await disableLocalTeam(this.ctx, agent)
     if (this.disposed) return
@@ -894,7 +896,8 @@ export class AgentBridge {
       const existing = this.executions.get(lobbyRunId)
       if (existing) return existing
       const mount = this.repoMounts.get(roomId, 'default')
-      const readOnly = Boolean(
+      const hasDir = Boolean(mount?.localPath ?? persisted.workspacePath)
+      const readOnly = !hasDir || Boolean(
         mount && mount.vcsKind === 'git' && mount.isolationMode === 'auto_worktree' && !mount.allowLobbyWrite,
       )
       const created = this.executions.upsert({
@@ -903,7 +906,7 @@ export class AgentBridge {
         handle,
         scope: 'lobby',
         sessionId: persisted.sessionId,
-        cwd: mount?.localPath ?? persisted.workspacePath,
+        cwd: mount?.localPath ?? persisted.workspacePath ?? this.store.ensureAgentDir(roomId, actorId),
         isolationMode: mount?.isolationMode,
         readOnly,
         status: 'idle',
@@ -923,6 +926,27 @@ export class AgentBridge {
     const repoKey: RepoKey = task?.repoKey ?? 'default'
     const mount = this.repoMounts.get(roomId, repoKey) ?? this.repoMounts.get(roomId, 'default')
     const basePath = mount?.localPath ?? persisted.workspacePath
+    if (!basePath) {
+      const noMountRun = this.executions.upsert({
+        roomId,
+        actorId,
+        handle,
+        scope: 'task',
+        taskId,
+        repoKey,
+        cwd: this.store.ensureAgentDir(roomId, actorId),
+        readOnly: true,
+        status: 'idle',
+        now: this.now(),
+      })
+      this.emitStreamEvent(noMountRun.runId, {
+        ts: this.now(),
+        kind: 'status',
+        summary: `No local repo mount configured for "${repoKey}"; mount a local directory in the Local Execution drawer to enable code edits.`,
+      })
+      this.onExecutionsChanged?.()
+      return noMountRun
+    }
     const vcsKind = mount?.vcsKind ?? detectVcsKind(basePath)
     const isolationMode = vcsKind === 'git'
       ? (mount?.isolationMode ?? 'auto_worktree')
@@ -1049,7 +1073,7 @@ export class AgentBridge {
       const sessionId = brandSessionId(run.sessionId)
       const { agent } = await ensureRoomSession(this.ctx, {
         sessionId,
-        workspacePath: run.worktreePath ?? run.cwd ?? persisted.workspacePath,
+        workspacePath: run.worktreePath ?? run.cwd ?? persisted.workspacePath ?? this.store.ensureAgentDir(roomId, actorId),
         handle: persisted.handle,
         agentPreset: persisted.agentPreset,
         readOnly: run.readOnly,

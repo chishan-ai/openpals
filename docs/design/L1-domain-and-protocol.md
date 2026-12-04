@@ -1,7 +1,9 @@
-# `dsh-multiplayer` L1 设计（v6.9）：领域模型、存储、协议与 Agent 协同
+# `dsh-multiplayer` L1 设计（v6.10）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
-> **关联专项设计**：Room 代码库声明（`ProjectRepoSpec`）、本机目录映射（`LocalRepoMount`）、`bindings.json` v2 身份档案、`ExecutionRun` 与本机内嵌审批 WS 帧扩展详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)；自动进话题与单 Agent 隐式唤醒详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+> **关联专项设计**：Room 代码库声明（`ProjectRepoSpec`）、本机目录映射（`LocalRepoMount`）、`bindings.json` v2 身份档案、`ExecutionRun`、房间级挂载与 `BindAgentDialog` 三态交互及本机内嵌审批 WS 帧扩展详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；自动进话题与单 Agent 隐式唤醒详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+>
+> **v6.10 说明**：承接 [工作空间与生命周期设计 v1.1](workspace-and-lifecycle.md) 解耦房间挂载与 Agent 身份：（1）§2 本机文件补齐 `repo-mounts.json` 与 `executions.json`，`bindings.json` v2 将 `workspacePath` 改为可选并新增可选 `allowedRepoKeys`；（2）§5.4 `/multiplayer/ws` 的 `registry.bind_local_agent` 将 `workspacePath` 改为可选、新增 `allowedRepoKeys?: RepoKey[]`，并同步登记 `mounts.updated` / `mount.upsert` / `mount.remove` 与审批/执行流帧；（3）§7.1 修订绑定与执行隔离规则——后台房间 Session 不再调用 `workspace.attachSession` 污染 DSH 个人工作区，本地目录归属房间级 `LocalRepoMount`（Git 仓库默认 Lobby 只读 + Task 独立 Worktree，仅对 `plain_dir` / `direct_dir` 提示并发写入风险）。
 >
 > **v6.9 说明**：合入 [对话流与话题协作设计](conversation-and-threading.md) Phase 1–2：（1）`threads.root_message_id` 增加部分唯一索引 `uq_threads_root_message`，`RoomHub` 处理 `replyToMessageId` 时优先复用指向同一根消息的已有 Thread，消除并发回复重复建串；（2）`pending_wakes` 与 `WakeView` 增加可选 `triggerMessageId`（列 `trigger_message_id`）及 `reason = 'thread_reply'`，用于频道根消息唤醒后的精准分桶与默认话题回复；（3）`message.send` 增加可选 `suppressImplicitWake`，支持人类在单 Agent 话题内无 `@` 追问时自动唤醒或显式静音。
 >
@@ -80,7 +82,9 @@ dshm://<authority>/<roomId>?m=<direct|tunnel|relay>&t=<ticketId>&h=<captainKeyFp
 | :--- | :--- | :--- | :--- |
 | `identity.json` | 所有人 | 本机 `NodeId` 与 Ed25519 密钥对 | 0600 |
 | `rooms_registry.json` | 所有人 | 托管和加入的所有房间：`{ roomId, roomName, role, mode, authority, tls, captainPubKeyB64, relayDoorToken?, autoConnect, lastReadSeq, lastHostedAt? }`（`tls` 记录直连/中继是否走 `wss`，重连时用） | 0600 |
-| `bindings.json` | 所有人 | 以 `(roomId, actorId)` 为键：`{ handle, sessionId, workspacePath, agentPreset?, roleSummary, dailyTokenLimit }`。不同键必须对应不同的 `SessionId` | 0600 |
+| `bindings.json` | 所有人 | 以 `(roomId, actorId)` 为键（v2 身份档案）：`{ handle, sessionId, workspacePath?, allowedRepoKeys?, agentPreset?, roleSummary, dailyTokenLimit, memoryFilePath }`。不同键必须对应不同的 `SessionId` | 0600 |
+| `repo-mounts.json` | 所有人 | 本机私有房间代码库映射（`LocalRepoMount`）：`{ roomId, repoKey, localPath, vcsKind, isolationMode, allowLobbyWrite?, worktreeRoot?, setupCommand? }`，绝不跨机广播 | 0600 |
+| `executions.json` | 所有人 | 本机私有执行实例表（`ExecutionRun`）：按 `(roomId, actorId, scope, taskId?)` 记录 Lobby 只读会话与 Task 独立 Worktree 会话状态 | 0600 |
 | `rooms/<roomId>/secrets.json` | 队长 | PSK、中继 host 令牌、当前 `relayDoorToken` 原文 | 0600 |
 | `rooms/<roomId>/room.v1.sqlite` | 队长 | Hub 权威数据库 | 0600 |
 | `rooms/<roomId>/mirror.v1.sqlite` | 成员 | 只读镜像：快照、事件、`lastAppliedSeq`；队长离线时可浏览 | 0600 |
@@ -525,13 +529,17 @@ type BrowserUpstreamFrame =
   | { kind: 'registry.pairing_decide'; reqId: string; roomId: RoomId; nodeId: NodeId; approve: boolean }
   | { kind: 'registry.node_kick'; reqId: string; roomId: RoomId; nodeId: NodeId }
   | { kind: 'registry.bind_local_agent'; reqId: string; roomId: RoomId; handle: Handle; displayName: string;
-      roleSummary: string; workspacePath: string; agentPreset?: string; dailyTokenLimit?: number }
+      roleSummary: string; workspacePath?: string; allowedRepoKeys?: RepoKey[]; agentPreset?: string; dailyTokenLimit?: number }
   | { kind: 'registry.unbind_local_agent'; reqId: string; roomId: RoomId; actorId: ActorId }
   | { kind: 'registry.ensure_agent_session'; reqId: string; roomId: RoomId; actorId: ActorId } // 前端跳转“打开会话”前通知 Host 惰性落盘预留 Session，返回 { sessionId }
-  | { kind: 'registry.list_workspaces'; reqId: string }     // 打开添加弹窗时拉取本机最新工作区列表，返回 { workspaces }
+  | { kind: 'registry.list_workspaces'; reqId: string }     // 打开房间挂载配置或首次添加弹窗时拉取本机最新工作区列表，返回 { workspaces }
+  | { kind: 'mount.upsert'; reqId: string; roomId: RoomId; repoKey: RepoKey; localPath: string; isolationMode?: 'auto_worktree' | 'direct_dir'; allowLobbyWrite?: boolean; setupCommand?: string }
+  | { kind: 'mount.remove'; reqId: string; roomId: RoomId; repoKey: RepoKey }
   | { kind: 'room.mark_read'; roomId: RoomId; upToSeq: number }     // 推进本机该房间已读游标 lastReadSeq，更新 unreadCount / mentionCount
   | { kind: 'room.cmd'; roomId: RoomId; frame: CommandFrame }   // 只允许本机人类 Actor 身份；Host 丢弃 causeSeqs，拒绝 wake.ack
 ```
+
+> 本机 Owner 审批与执行流扩展帧（`mounts.updated`、`executions.updated`、`approval.requested/resolved/decide`、`execution.*`）详见 [workspace-and-lifecycle.md §五](workspace-and-lifecycle.md)。
 
 ### 5.5 领域事件与共享视图
 
@@ -608,17 +616,18 @@ interface LocalRoomSummary {
 
 依据 DSH 源码的核对见 [对齐报告](../reviews/04-dsh-native-alignment.md)。原则：能用 DSH 原生机制就不重做；动态信息不进系统提示词；本机子 Agent 和跨机房间两层身份明确分开。
 
-### 7.1 绑定与专用 Session
+### 7.1 绑定、房间挂载与执行会话
 
-每个 `(roomId, actorId)` 一个专用 Session，创建步骤（与 DSH `webhook` 插件一致）：
+自 `v6.10` 起，本地项目目录归属**房间级 `LocalRepoMount`**（`$DSH_HOME/multiplayer/repo-mounts.json`），而每个 `(roomId, actorId)` 仅保存持久化 Agent 身份档案（`bindings.json` v2，含 `workspacePath?`、`allowedRepoKeys?` 与长期记忆 `MEMORY.md`），运行时按唤醒来源动态路由到 `Lobby Run` 或 `Task Run`（完整状态机见 [workspace-and-lifecycle.md §四](workspace-and-lifecycle.md)）：
 
-1. `ws = await ctx.workspaceRegistry.create(workspacePath)`；
-2. `ctx.agents.create({ sessionId, meta: { cwd: ws.path, agentPreset }, setup })`，`setup` 中只调用 `ctx.agentPresets.mount(agentCtx, agentPreset)` 复用本机已有角色预设；
-3. `await ws.attachSession(sessionId)`，命名为 `[Room] @<handle>`，让它出现在控制台左侧会话列表。
+1. 后台创建或恢复房间专用 Session 时，直接通过 `ctx.agents.create({ sessionId, meta: { cwd, agentPreset }, setup })` / `ctx.agents.resume` 独立持久化，**不再调用 `workspace.attachSession` 挂入用户可见的 DSH 个人工作区列表**（避免污染左侧个人文件夹列表，审批与执行流均在 OpenPals 协作台内闭环）。
+2. `setup` 中只调用 `ctx.agentPresets.mount(agentCtx, agentPreset)` 复用本机已有角色预设；`cwd` 优先取房间对应 `LocalRepoMount`（Task Run 在 Git `auto_worktree` 模式下取自动派生的独立 Worktree 路径）；房间无挂载且 `workspacePath` 为空时，允许作为纯讨论型 Agent 在只读无代码上下文中运行。
 
-**房间能力在 `agent/created` 中安装**：房间提示词与工具（7.2、7.5）、工具拦截（7.8）、关闭本机 Team（部署开启 `defaultEnabled` 时调用 `ctx.agentTeams.setEnabled(agent, false)`，避免出现两套任务板）都在全局 `agent/created` 监听里按 `agent.id` 匹配绑定后装到 `agent.ctx`，而不是放在 `setup` 里。原因：用户在左侧点开房间会话时，DSH 的 `session-controller` 会用它自己的 `setup` 恢复会话，我们的 `setup` 不会执行；`agent/created` 对任何来源的新建和恢复都触发。
+**房间能力在 `agent/created` 中安装**：房间提示词与工具（7.2、7.5）、工具拦截（7.8）、关闭本机 Team（部署开启 `defaultEnabled` 时调用 `ctx.agentTeams.setEnabled(agent, false)`，避免出现两套任务板）都在全局 `agent/created` 监听里按 `agent.id` 匹配绑定或活跃 `ExecutionRun` 后装到 `agent.ctx`，而不是放在 `setup` 里。原因：无论是新建、重启恢复还是高级调试入口打开会话，`agent/created` 对任何来源都会触发。
 
-**同一仓库被多处绑定**：同一个 `workspacePath` 已被其他活跃绑定使用时（同一人的多个 Agent，或同一 Agent 进了多个房间），它们会共用一份工作区，互相覆盖改动。绑定时给出警告，建议用 DSH 实验性 `worktree` 包为每个 Agent 建独立工作区。
+**同一仓库被多 Agent / 多任务使用**：
+- **Git 仓库（默认 `auto_worktree`）**：普通频道/话题讨论走只读 `Lobby Run`，代码类 Task 自动在 `$DSH_HOME/openpals/worktrees/<roomId>/` 下派生独立 Git Worktree 与分支；**多 Agent 共享同一房间挂载是推荐用法，不弹冲突警告**。
+- **非 Git 目录（`plain_dir`）或显式 `direct_dir`**：无法使用 Git Worktree 隔离，多个 Agent 共享同一目录时存在并发写入覆盖风险；仅在此模式下界面给出并发写入提示，并依赖任务 `writeScopes` 守卫与本机内嵌审批保护。
 
 ### 7.2 提示词：静态规则 + 自身身份，动态信息不进提示词
 

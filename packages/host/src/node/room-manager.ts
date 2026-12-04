@@ -64,7 +64,7 @@ import {
   type RoomNode,
 } from './room-node.js'
 import { HubSyncCoordinator } from './sync-session.js'
-import { AgentBindingsStore } from '../storage/bindings.js'
+import { AgentBindingsStore, canonicalWorkspacePath } from '../storage/bindings.js'
 import {
   RoomRegistryStore,
   ensurePrivateDir,
@@ -81,7 +81,8 @@ export interface BindAgentRequest {
   readonly handle: Handle
   readonly displayName: string
   readonly roleSummary: string
-  readonly workspacePath: string
+  readonly workspacePath?: string
+  readonly allowedRepoKeys?: RepoKey[]
   readonly agentPreset?: string
   readonly dailyTokenLimit?: number
 }
@@ -238,6 +239,12 @@ export class RoomManager {
 
     this.mounts = new MutableObservable<readonly LocalRepoMount[]>(this.agentBridge.repoMounts.list())
     this.executions = new MutableObservable<readonly ExecutionRunView[]>(this.agentBridge.listExecutionRuns())
+    this.bindingsStore.setAutoWorktreeChecker((roomId, canonicalPath) =>
+      this.agentBridge.repoMounts
+        .listForRoom(roomId)
+        .some(m => m.isolationMode === 'auto_worktree' && canonicalWorkspacePath(m.localPath) === canonicalPath),
+    )
+    this.bindings.set(this.bindingsStore.list())
   }
 
   subscribeApprovals(fn: (ev: ApprovalEvent) => void): () => void {
@@ -265,13 +272,19 @@ export class RoomManager {
     allowLobbyWrite?: boolean
   }): LocalRepoMount {
     const mount = this.agentBridge.repoMounts.upsert({ ...input, now: this.now() })
-    if (!this.disposed) this.mounts.set(this.agentBridge.repoMounts.list())
+    if (!this.disposed) {
+      this.mounts.set(this.agentBridge.repoMounts.list())
+      this.bindings.set(this.bindingsStore.list())
+    }
     return mount
   }
 
   removeRepoMount(roomId: RoomId, repoKey: RepoKey): boolean {
     const removed = this.agentBridge.repoMounts.remove(roomId, repoKey)
-    if (removed && !this.disposed) this.mounts.set(this.agentBridge.repoMounts.list())
+    if (removed && !this.disposed) {
+      this.mounts.set(this.agentBridge.repoMounts.list())
+      this.bindings.set(this.bindingsStore.list())
+    }
     return removed
   }
 
@@ -595,13 +608,22 @@ export class RoomManager {
     }
 
     const actor = (res.data as { actor: ActorView }).actor
+    const trimmedWorkspace = req.workspacePath?.trim()
+    if (trimmedWorkspace && !this.agentBridge.repoMounts.get(req.roomId, 'default')) {
+      this.upsertRepoMount({
+        roomId: req.roomId,
+        repoKey: 'default',
+        localPath: trimmedWorkspace,
+      })
+    }
     const binding = this.agentBridge.registerBinding({
       roomId: req.roomId,
       actorId: actor.actorId,
       handle: actor.handle,
       displayName: actor.displayName,
       roleSummary: actor.roleSummary,
-      workspacePath: req.workspacePath,
+      ...(trimmedWorkspace ? { workspacePath: trimmedWorkspace } : {}),
+      ...(req.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: req.allowedRepoKeys }),
       agentPreset: req.agentPreset,
       dailyTokenLimit: req.dailyTokenLimit,
     })
@@ -646,8 +668,14 @@ export class RoomManager {
       seen.add(ws.path)
       out.push(ws)
     }
+    for (const m of this.agentBridge.repoMounts.list()) {
+      const p = m.localPath.trim()
+      if (!p || seen.has(p)) continue
+      seen.add(p)
+      out.push({ path: p, title: basename(p) || p })
+    }
     for (const b of this.bindingsStore.list()) {
-      const p = b.workspacePath.trim()
+      const p = b.workspacePath?.trim()
       if (!p || seen.has(p)) continue
       seen.add(p)
       out.push({ path: p, title: basename(p) || p })

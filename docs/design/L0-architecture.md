@@ -1,9 +1,11 @@
-# `dsh-multiplayer` 顶层架构设计（L0 v2.7）
+# `dsh-multiplayer` 顶层架构设计（L0 v2.8）
 
 > [!NOTE]
-> **关联专项设计**：工作空间、任务级 Git Worktree 沙箱、Agent 持久化身份与协作台内嵌审批的长期演进架构见 [工作空间与生命周期设计（`workspace-and-lifecycle.md`）](workspace-and-lifecycle.md)（逐步替代旧版“单 Session 挂载进 DSH 个人工作区”方案）。
+> **关联专项设计**：工作空间、房间级本机代码库挂载（`LocalRepoMount`）、任务级 Git Worktree 沙箱、Agent 持久化身份与协作台内嵌审批的架构见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；自动进话题与单 Agent 隐式唤醒见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
 >
-> **v2.7 说明**：v2.6 合入了 [06 评审](../reviews/06-L2-review.md)（单一 `dsh-multiplayer` 包、`tools/pre-execute` 返回 `{ kind: 'ask' }`）；v2.7 按 [07 第二轮复核](../reviews/07-L2-second-review.md) 修正投递范围，与 L1 的唤醒条件一致。领域与协议细节见 [L1 v6.2](L1-domain-and-protocol.md)，模块接口与 P0 验证见 [L2 v3](L2-interfaces.md)。
+> **v2.8 说明**：同步第六节「Agent 模型与安全规则」至四层正交模型——后台房间 Session 不再挂入 DSH 个人工作区列表，本地项目目录上移为房间级 `LocalRepoMount`（Git 仓库默认 Lobby 只读 + Task 自动 Worktree 隔离，允许无目录纯讨论型 Agent），高危操作在 OpenPals 协作台内完成本机审批。领域与协议细节见 [L1 v6.10](L1-domain-and-protocol.md)，模块接口与控制台界面见 [L2 v3.12](L2-interfaces.md)。
+>
+> **v2.7 说明**：v2.6 合入了 [06 评审](../reviews/06-L2-review.md)（单一 `dsh-multiplayer` 包、`tools/pre-execute` 返回 `{ kind: 'ask' }`）；v2.7 按 [07 第二轮复核](../reviews/07-L2-second-review.md) 修正投递范围，与 L1 的唤醒条件一致。
 
 ---
 
@@ -148,9 +150,9 @@ sequenceDiagram
 | 规则 | 内容 |
 | :--- | :--- |
 | 唤醒方式 | Hub 把每个唤醒写入收件箱表，在线立即推送、离线上线后重发，本机确认后标记完成。本机对齐 DSH `sendMessage`：目标运行中用 `steer()`（正在 `wait_agent` 的立即醒来），空闲用 `followup()`；同侪消息标 `form: 'relay'`，系统通知标 `form: 'notice'`；正文放进分隔块，身份头只由宿主生成 |
-| 独立 Session | 每个 `(房间, Agent)` 一个专用 Session，挂到工作区后在控制台可见；同一仓库被多个 Agent 绑定时提示改用独立 worktree |
-| 投递范围 | 只投递显式 @提及与任务指派、交接、提交评审、要求修改；普通讨论不唤醒 Agent，Agent 需要时用 `room_read_messages` 自己读 |
-| 房间来源降权 | 房间专用 Session 整体锁定为禁止自动批准（L1 v2 由逐 Turn 简化为按 Session），并在工具执行前再拦截一次；高危操作只能由本机主人在本机审批，房间里只显示“等待审批”状态 |
+| 独立 Session 与挂载隔离 | 本地目录归属房间级 `LocalRepoMount`（支持无目录纯讨论型 Agent）；后台房间 Session 不再挂入 DSH 个人工作区列表。普通讨论走只读 Lobby Run，代码类 Task 自动派生独立 Git Worktree + 独立 Session，多 Agent 共享同一 Git 仓库互不干扰（仅非 Git/`direct_dir` 提示并发风险） |
+| 投递范围 | 只投递显式 @提及、单 Agent 话题内隐式追问与任务指派、交接、提交评审、要求修改；普通频道讨论不唤醒 Agent，Agent 需要时用 `room_read_messages` 自己读 |
+| 房间来源降权 | 房间专用 Session 整体锁定为禁止自动批准（L1 v2 由逐 Turn 简化为按 Session），并在工具执行前再拦截一次；高危操作由本机主人在 OpenPals 协作台内嵌审批卡片完成决议，房间里只显示“等待审批”状态 |
 | 常驻公共 Agent | 运行在 `$DSH_HOME/multiplayer/rooms/<房间号>/workspace`；默认只开房间管理、记忆读写和只读联网工具，不开 `bash` 和宿主机任意路径 |
 | 工具作用域 | 房间工具只注册到绑定 Agent 的 `agent.ctx`，普通会话看不到 |
 | 循环与成本 | 按因果跳数熔断（跨 Thread、跨任务传递，默认上限 6 跳），超限暂停自动唤醒、等人类回复；成员私有 Agent 的 token 预算由成员本机执行，常驻公共 Agent 的预算由队长 Hub 执行 |
@@ -194,4 +196,4 @@ dsh-multiplayer/
 | **P1 核心闭环** | Hub（worker 隔离）+ SQLite；直连 + **E2EE 盲中继**；统一加密层；频道 / Thread / 任务板；每人多个私有 Agent 的绑定与唤醒；房间专用 Session 降权；配对码入房；多房间注册表与房间切换栏 | 两台不同网络的电脑经中继进入同一房间；A 带 A1/A2、B 带 B1/B2；A @B1，B1 认领任务、本机审批后完成，并自己 @A2 交接；同时 A 还在另一个房间里正常收发 |
 | **P2 体验增强** | 常驻公共 Agent；`--tunnel`；右侧伴随标签页；共享记忆；循环与预算控制完善 | 常驻 Agent 自动整理讨论、更新任务板 |
 
-存储表结构、握手与中继协议、同步状态机、Agent 身份与唤醒细节见 [L1 v6.3](L1-domain-and-protocol.md)；模块接口、工具参数与控制台组件树见 [L2 v3.3](L2-interfaces.md)；分步里程碑、P0 桩退场与准出测试见 [开发实施计划 v1.2](development-plan.md)。
+存储表结构、握手与中继协议、同步状态机、Agent 身份与唤醒细节见 [L1 v6.10](L1-domain-and-protocol.md)；模块接口、工具参数与控制台组件树见 [L2 v3.12](L2-interfaces.md)；工作空间挂载与生命周期见 [workspace-and-lifecycle.md v1.1](workspace-and-lifecycle.md)；分步里程碑、P0 桩退场与准出测试见 [开发实施计划 v1.2](development-plan.md)。

@@ -6,14 +6,18 @@ import type {
   InviteMode,
   InviteStatusView,
   InviteTicketSummary,
+  LocalRepoMount,
   LocalRoomSummary,
   LocalWorkspaceSummary,
+  RepoIsolationMode,
+  RepoKey,
   RoomId,
 } from 'openpals-protocol'
 import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
 import { useImeCompositionGuard } from '../ime-utils.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
+import { MountRepoDialog } from './MountRepoDialog.js'
 
 export function DialogErrorBox(props: { readonly message: string | null }) {
   if (!props.message) return null
@@ -87,8 +91,10 @@ export function RoomDialogs(props: {
   readonly ownerHandle?: string
   readonly existingHandles?: ReadonlySet<string>
   readonly takenByOthersHandles?: ReadonlySet<string>
-  readonly boundWorkspacePaths?: readonly string[]
+  readonly roomMounts?: readonly LocalRepoMount[]
+  readonly existingRoomAgentCount?: number
   readonly onClose: () => void
+  readonly onManageMounts?: (roomId: RoomId, editingMount?: LocalRepoMount) => void
   readonly onHostRoom: (input: { name: string; mode: InviteMode; relayUrl?: string }) => Promise<unknown>
   readonly onJoinRoom: (input: { inviteUri: string; displayName?: string }) => Promise<unknown>
   readonly onCreateInvite: (roomId: RoomId) => Promise<string>
@@ -98,9 +104,18 @@ export function RoomDialogs(props: {
     handle: Handle
     displayName: string
     roleSummary: string
-    workspacePath: string
+    workspacePath?: string
+    allowedRepoKeys?: RepoKey[]
     agentPreset?: string
     dailyTokenLimit?: number
+  }) => Promise<unknown>
+  readonly onUpsertMount?: (input: {
+    roomId: RoomId
+    repoKey: RepoKey
+    localPath: string
+    isolationMode: RepoIsolationMode
+    allowLobbyWrite?: boolean
+    setupCommand?: string
   }) => Promise<unknown>
   readonly onPickDirectory?: () => Promise<string | null>
   readonly t: (k: OpenPalsLocaleKey) => string
@@ -112,14 +127,36 @@ export function RoomDialogs(props: {
     return (
       <BindAgentDialog
         roomId={dialog.roomId}
+        roomMounts={props.roomMounts}
+        existingRoomAgentCount={props.existingRoomAgentCount}
         localWorkspaces={props.localWorkspaces}
         ownerHandle={props.ownerHandle}
         existingHandles={props.existingHandles}
         takenByOthersHandles={props.takenByOthersHandles}
-        boundWorkspacePaths={props.boundWorkspacePaths}
         onClose={props.onClose}
+        onManageMounts={
+          props.onManageMounts
+            ? editingMount => props.onManageMounts!(dialog.roomId, editingMount)
+            : undefined
+        }
         onBind={props.onBindAgent}
         onPickDirectory={props.onPickDirectory}
+        t={t}
+      />
+    )
+  }
+
+  if (dialog.kind === 'mount_repo') {
+    if (!props.onUpsertMount) return null
+    return (
+      <MountRepoDialog
+        roomId={dialog.roomId}
+        existingMounts={props.roomMounts ?? []}
+        editingMount={dialog.editingMount}
+        localWorkspaces={props.localWorkspaces}
+        onClose={props.onClose}
+        onPickDirectory={props.onPickDirectory}
+        onSave={props.onUpsertMount}
         t={t}
       />
     )

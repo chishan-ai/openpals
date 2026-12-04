@@ -243,9 +243,11 @@ export function MemberPanel(props: {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {localBinding.sharedWorkspace
-                        ? `${props.t('memberSharedWorkspacePrefix')}${localBinding.workspacePath}`
-                        : `${props.t('memberDedicatedWorktreePrefix')}${localBinding.workspacePath}`}
+                      {localBinding.workspacePath
+                        ? (localBinding.sharedWorkspace
+                            ? `${props.t('memberSharedWorkspacePrefix')}${localBinding.workspacePath}`
+                            : `${props.t('memberDedicatedWorktreePrefix')}${localBinding.workspacePath}`)
+                        : props.t('discussionOnlyLabel')}
                     </div>
 
                     {dailyCap ? (

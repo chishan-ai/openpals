@@ -237,8 +237,9 @@ export function RoomSidebar(props: {
             {roomBindings.map((b) => {
               const act = actMap.get(b.actorId)
               const needsApproval = act?.phase === 'waiting_local_approval'
-              const dirParts = b.workspacePath.replace(/[\\/]+$/, '').split(/[\\/]/)
-              const dirLabel = dirParts[dirParts.length - 1] || b.workspacePath
+              const rawDir = b.workspacePath ?? ''
+              const dirParts = rawDir ? rawDir.replace(/[\\/]+$/, '').split(/[\\/]/) : []
+              const dirLabel = dirParts[dirParts.length - 1] || rawDir || props.t('discussionOnlyLabel')
               const roleLabel = b.roleSummary || dirLabel
               return (
                 <div

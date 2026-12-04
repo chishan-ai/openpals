@@ -474,6 +474,9 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                   onResetSession={runId => model.resetExecutionSession(runId)}
                   onCleanupWorktree={(runId, force) => model.cleanupExecutionWorktree(runId, force)}
                   onGetDiff={runId => model.getExecutionDiff(runId)}
+                  onAddMount={() => model.openDialog({ kind: 'mount_repo', roomId: activeSummary.roomId })}
+                  onEditMount={mount => model.openDialog({ kind: 'mount_repo', roomId: activeSummary.roomId, editingMount: mount })}
+                  onRemoveMount={repoKey => model.removeRepoMount(activeSummary.roomId, repoKey)}
                   onOpenLegacySession={
                     uiWorkspace
                       ? (actorId) => {
@@ -509,16 +512,21 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
             .filter(a => a.enabled && (a.kind !== 'member_agent' || (state.localNodeId !== null && a.nodeId !== state.localNodeId)))
             .map(a => a.handle),
         )}
-        boundWorkspacePaths={state.bindings.map(b => b.workspacePath)}
+        roomMounts={roomMounts}
+        existingRoomAgentCount={state.bindings.filter(b => b.roomId === state.activeRoomId).length}
         onClose={() => {
           model.clearError()
           model.closeDialog()
+        }}
+        onManageMounts={(roomId, editingMount) => {
+          model.openDialog({ kind: 'mount_repo', roomId, ...(editingMount ? { editingMount } : {}) })
         }}
         onHostRoom={input => model.hostRoom(input)}
         onJoinRoom={input => model.joinRoom(input)}
         onCreateInvite={roomId => model.createInvite(roomId)}
         onRevokeInvites={(roomId, rotatePsk) => model.revokeInvites(roomId, rotatePsk)}
         onBindAgent={input => model.bindAgent(input)}
+        onUpsertMount={input => model.upsertRepoMount(input)}
         onPickDirectory={uiWorkspace?.pickDirectory ? () => uiWorkspace.pickDirectory!() : undefined}
         t={t}
       />

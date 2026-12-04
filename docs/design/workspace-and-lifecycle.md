@@ -1,12 +1,13 @@
-# OpenPals 工作空间、任务沙箱与 Agent 生命周期架构设计（Workspace & Lifecycle）
+# OpenPals 工作空间、任务沙箱与 Agent 生命周期架构设计（Workspace & Lifecycle v1.1）
 
-> **状态**：设计已确认，开始分阶段实施（Design Doc First）  
+> **状态**：v1.1（基础四层解耦与内嵌审批已合入 `main`；本版补齐房间级本机代码库挂载 UI 与 `BindAgentDialog` 解耦重构规格，并已在 Figma 完成高保真设计稿）  
+> **Figma 设计稿**：[06 · 工作空间与生命周期 — 添加本机 Agent（三态）与房间本机代码库挂载 (`45:199`)](https://www.figma.com/design/aH3zy85NBjrETlCFXo6BKF?node-id=45-199)  
 > **涉及包**：`openpals-protocol`、`openpals-host`、`openpals-client-ui`  
 > **DSH 基线**：`dsh >=0.2.2-0 <0.3.0-0`（参考 `.dsh-commit` `4b399c3`）  
 > **关联文档导航**：
-> - 上层总览：[L0 顶层架构（`L0-architecture.md`）](L0-architecture.md) — 对应修订第六节「Agent 模型与安全规则」（后台 Session 不再挂入 DSH 个人工作区、本机内嵌审批、Task 级 Worktree 隔离）
-> - 领域与协议：[L1 领域模型与协议（`L1-domain-and-protocol.md`）](L1-domain-and-protocol.md) — 对应修订 §1.1 层级模型（新增 `ProjectRepoSpec` / `LocalRepoMount` / `ExecutionRun`）、§2 本地文件（`bindings.json` v2、`repo-mounts.json`、`executions.json`）、§5.4 `/openpals/ws` 本机 Owner 审批与执行流帧、§7 Agent 身份与唤醒路由
-> - 模块与界面：[L2 模块接口与控制台界面（`L2-interfaces.md`）](L2-interfaces.md) — 对应修订 §2.7–§2.10（`AgentBridge`、`compat.ts`、`BrowserChannel`、`WorktreeManager`）与 §4 控制台 UI（内嵌审批横幅与 `Execution Drawer`）
+> - 上层总览：[L0 顶层架构（`L0-architecture.md` v2.8）](L0-architecture.md) — 对应修订第六节「Agent 模型与安全规则」（后台 Session 不再挂入 DSH 个人工作区、本机内嵌审批、房间级挂载与 Task 级 Worktree 隔离）
+> - 领域与协议：[L1 领域模型与协议（`L1-domain-and-protocol.md` v6.10）](L1-domain-and-protocol.md) — 对应修订 §1.1 层级模型（新增 `ProjectRepoSpec` / `LocalRepoMount` / `ExecutionRun`）、§2 本地文件（`bindings.json` v2、`repo-mounts.json`、`executions.json`）、§5.4 `/multiplayer/ws` 本机 Owner 帧（`workspacePath` 可选化、`mount.*` 与审批/执行流帧）、§7.1 Agent 身份绑定与挂载解耦
+> - 模块与界面：[L2 模块接口与控制台界面（`L2-interfaces.md` v3.12）](L2-interfaces.md) — 对应修订 §2.2（`BindAgentRequest` / `LocalAgentBinding` 可选 `workspacePath` 与 `RepoMount` 接口）、§2.7–§2.10 与 §4.2 控制台 UI（`BindAgentDialog` 改版、房间级代码库挂载配置与 `ExecutionDrawer`）
 > - 开发计划：[开发实施计划（`development-plan.md`）](development-plan.md) — 对应 P2/演进阶段的 Phase 1–3 里程碑与验证准出标准
 > - 并行协同设计：[对话流与话题协作（`conversation-and-threading.md`）](conversation-and-threading.md) — 正交互补，详细交叉点对齐见第七节
 > - 文档总索引：[docs/README.md](../README.md)
@@ -269,14 +270,51 @@ stateDiagram-v2
   5. **生命周期控制栏**：`停止本轮 (Stop Turn)`、`重置会话 (Reset Session，保留 MEMORY.md)`、`清理 Worktree`、`在外部打开目录`；
   6. 原本的「打开 DSH 独立会话 ↗」降级为抽屉右上角 `...` 菜单中的“高级调试：在 DSH 会话中打开”。
 
+### 4.4 房间本机代码库挂载与「添加本机 Agent」交互设计（UI/UX 规范）
+
+在四层正交模型下，**本地项目目录归属房间级的 `LocalRepoMount`（L2），而不再是每个 Agent 的必填静态属性（L3）**。为消除旧版 `BindAgentDialog` 的心智冲突（每次加 Agent 都要重复选目录、对 Git 仓库误报“多 Agent 共享目录冲突”、无法创建纯讨论/无代码 Agent），前端交互拆分为两块独立职责，作为后续 Figma 设计的直接规格输入：
+
+#### 1. 房间级「本机代码库挂载（Local Repo Mounts）」配置入口
+- **入口位置**：
+  - 主入口：右侧 Inspector 的 **`[本机执行]` 抽屉顶部「本机代码库挂载」区块**（支持 `+ 挂载本地目录`、编辑路径/隔离策略、或移除挂载）；
+  - 快捷入口：`BindAgentDialog` 内的只读挂载摘要行附带「更改 / 管理挂载」链接，点击跳转并展开配置。
+- **配置表单能力**（调用 `mount.upsert` / `mount.remove`）：
+  1. **逻辑仓库标识（`repoKey`）**：单仓库房间默认隐藏，固定为 `default`；当房间声明多个 `ProjectRepoSpec` 或已有 1 个挂载时允许添加新 `repoKey`。
+  2. **本地目录选择**：支持下拉预选本机 DSH `workspaceRegistry` 目录、手动输入绝对路径或调用系统原生目录选择器（`浏览...`）。
+  3. **自动探测与隔离模式**：选中目录后自动探测 `.git` 并展示状态标签：
+     - 探测到 Git 仓库：默认 **`自动 Worktree 隔离（推荐）`**（Lobby 只读，每个 Task 独立 Worktree + 分支，多 Agent 并发互不干扰）；允许高级折叠选项切换为 `direct_dir`（直接操作原目录）或勾选 `allowLobbyWrite`（Lobby 审批后可写）及配置 `setupCommand`。
+     - 非 Git 普通目录（`plain_dir`）：强制 `direct_dir`，显示中性标签 **`普通目录 · 直接写入`**（提示“受任务写入范围与本机审批保护；多 Agent 同时修改同一文件可能冲突”）。
+- **零路径泄露**：本机挂载路径仅存于本机 `repo-mounts.json`，绝不广播给房间其他成员。
+
+#### 2. 「添加本机 Agent（`BindAgentDialog`）」精简与三态交互
+- **副标题文案更新**：由旧版 *“基于本地项目创建房间专属会话……”* 改为体现身份与沙箱解耦的表达，如 *“创建你的房间专属 Agent 身份；仅在被 @提及 或指派任务时唤醒。”*
+- **核心字段**：
+  1. **Agent 名字（必填，置顶）**：保留 `@名字` 输入、中文/英文拟人化名字池自动预填、可用性实时校验与一键换名按钮。
+  2. **职责说明（选填）**：单行描述该 Agent 负责的模块或角色（如 *“负责结账页前端组件与接口联调”*）。
+  3. **工作区 / 代码库区块（按房间当前 `LocalRepoMount` 状态自适应三态）**：
+
+| 房间当前本机挂载状态 | 弹窗展示形态 | 提交行为 |
+| :--- | :--- | :--- |
+| **状态 A：房间已挂载 1 个本地目录**（最常见，添加第 2..N 个 Agent） | **不显示目录输入框与浏览按钮**。仅展示一行只读上下文卡片：目录缩写 + 隔离徽标（如 `Git · 任务自动 Worktree 隔离`）+ 右侧轻量「更改」链接。 | 直接提交 `registry.bind_local_agent`（不传 `workspacePath`），自动复用房间 `default` 挂载。 |
+| **状态 B：房间已挂载多个本地目录** | 展示只读挂载摘要 + 可选的 **「可访问代码库」多选标签**（默认全选 / 留空代表允许访问全部已挂载仓库）。 | 提交 `allowedRepoKeys`（全选时省略），不传 `workspacePath`。 |
+| **状态 C：房间尚未挂载任何本地目录**（首次添加 Agent 或无代码成员） | 展示 **选填** 的「关联房间本地目录」区块（标注 **`选填`** 与副说明 *“首次配置后将作为本房间本机目录，后续添加 Agent 自动复用；留空则创建纯讨论型 Agent”*）。 | 若用户选择了目录，Host 原子执行 `upsertRepoMount(roomId, 'default', path)` + 绑定 Agent；若留空，则创建无本地目录的纯讨论 Agent（`workspacePath` 为空）。 |
+
+- **废弃旧的“共享目录冲突”黄色警告**：
+  - **Git 仓库（`auto_worktree`）**：无论房间内已有多少个本机 Agent，**不再弹出** *“该目录已绑定其它本机 Agent，同时修改同一文件可能产生冲突”*；底部安全提示更新为正向表达（如 *“代码留在本地；讨论默认只读，执行任务时自动创建独立 Worktree，高危操作需你本机确认”*）。
+  - **非 Git 目录（`plain_dir`）或显式 `direct_dir`**：仅当该目录被其他活跃 Agent 共享且处于 `direct_dir` 模式时，才显示温和的并发写入提醒。
+- **无本地目录 Agent（纯讨论型）的边界处理**：
+  - 允许在无 `LocalRepoMount` 且 `workspacePath` 为空时成功创建并参与频道/话题讨论（`Lobby Run` 仅使用 `room_*` 协作工具与 `MEMORY.md`，不开放本地文件写入）。
+  - 当纯讨论型 Agent 被指派涉及代码仓库的 `Task` 时，`AgentBridge` 在 `Provisioning` 阶段检测到该房间尚未挂载对应 `LocalRepoMount`，不崩溃，改为向房间回报清晰提示并通知本机主人在「本机执行」抽屉补挂本地目录后重试。
+
 ---
 
 ## 五、本机 Owner WebSocket 协议扩展（`BrowserChannel`）
 
-所有以下帧均只在本地 `127.0.0.1` / `dsh-app://app` 的 Owner-only `/openpals/ws` 中流转，**不经过 RoomHub 与 Relay**：
+所有以下帧均只在本地 `127.0.0.1` / `dsh-app://app` 的 Owner-only `/multiplayer/ws`（兼容别名 `/openpals/ws`）中流转，**不经过 RoomHub 与 Relay**：
 
 | 方向 | 帧类型 `kind` | 核心载荷 |
 | :--- | :--- | :--- |
+| UI → Host | `registry.bind_local_agent`（增量修订） | `{ reqId, roomId, handle, displayName, roleSummary, workspacePath?, allowedRepoKeys?, agentPreset?, dailyTokenLimit? }`（`workspacePath` 改为可选；若房间尚无 `default` 挂载且传入了 `workspacePath`，Host 自动同步创建 `default` `LocalRepoMount`） |
 | Host → UI | `mounts.updated` | `{ mounts: LocalRepoMount[] }` |
 | Host → UI | `executions.updated` | `{ executions: ExecutionRun[] }` |
 | Host → UI | `approval.requested` | `{ approval: PendingApprovalView }` |
@@ -337,9 +375,9 @@ stateDiagram-v2
 
 ### Phase 3：Room 代码库挂载与 Task 级 Git Worktree 自动化
 - **范围**：
-  1. `packages/protocol` 与 Hub SQLite 增量支持 `ProjectRepoSpec` 与 `Task.repoKey`；
-  2. `packages/host` 实现 `RepoMountStore`、`WorktreeManager`（Provision / `.worktreeinclude` Bootstrap / Diff / Safe Teardown & Prune）与 `ExecutionRouter`；
-  3. 前端实现房间代码库挂载 UI、Task 卡片分支/Worktree 状态与 Diff 预览。
+  1. `packages/protocol` 与 Hub SQLite 增量支持 `ProjectRepoSpec`、`Task.repoKey`，并将 `registry.bind_local_agent` / `BindAgentRequest` / `LocalAgentBinding` 的 `workspacePath` 改为可选、支持 `allowedRepoKeys`；
+  2. `packages/host` 实现 `RepoMountStore`、`WorktreeManager`（Provision / `.worktreeinclude` Bootstrap / Diff / Safe Teardown & Prune）与 `ExecutionRouter`，并在首次绑定传入 `workspacePath` 时自动同步写入房间 `default` `LocalRepoMount`；
+  3. 前端实现房间级「本机代码库挂载」配置 UI（支持新增/修改/移除与隔离策略切换）、按 §4.4 重构 `BindAgentDialog`（三态自适应 + 废弃 Git 共享目录冲突警告 + 支持纯讨论型 Agent）、Task 卡片分支/Worktree 状态与 Diff 预览（同步 `zh` / `en` 文案）。
 - **验证**：
   - 每次提交必跑：`pnpm run build`、`pnpm run typecheck`、`pnpm test`；
-  - 新增专项测试覆盖：单机 Agent 并行认领 `task-1` / `task-2` 自动派生双 Worktree 互不冲突、非 Git 目录降级 `direct_dir`、有未提交改动拒绝静默清理、重启后恢复活跃 `ExecutionRun`。
+  - 新增专项测试覆盖：单机 Agent 并行认领 `task-1` / `task-2` 自动派生双 Worktree 互不冲突、非 Git 目录降级 `direct_dir`、有未提交改动拒绝静默清理、重启后恢复活跃 `ExecutionRun`、无 `LocalRepoMount` 创建纯讨论型 Agent 及后续补挂目录恢复执行。

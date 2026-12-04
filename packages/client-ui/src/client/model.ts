@@ -56,6 +56,7 @@ export type DialogState =
   | { readonly kind: 'join' }
   | { readonly kind: 'invite'; readonly roomId: RoomId; readonly latestInvite?: string }
   | { readonly kind: 'bind_agent'; readonly roomId: RoomId }
+  | { readonly kind: 'mount_repo'; readonly roomId: RoomId; readonly editingMount?: LocalRepoMount }
 
 export type InspectorTab = 'tasks' | 'members' | 'execution' | null
 
@@ -402,7 +403,7 @@ export class ClientRoomModel {
 
   openDialog(dialog: DialogState): void {
     this.update({ dialog, lastError: null })
-    if (dialog?.kind === 'bind_agent') {
+    if (dialog?.kind === 'bind_agent' || dialog?.kind === 'mount_repo') {
       void this.refreshLocalWorkspaces().catch(() => {})
     }
     if (dialog?.kind === 'invite') {
@@ -566,13 +567,21 @@ export class ClientRoomModel {
     handle: Handle
     displayName: string
     roleSummary: string
-    workspacePath: string
+    workspacePath?: string
+    allowedRepoKeys?: RepoKey[]
     agentPreset?: string
     dailyTokenLimit?: number
   }): Promise<LocalAgentBinding> {
     const res = await this.callRegistry<{ binding: LocalAgentBinding }>({
       kind: 'registry.bind_local_agent',
-      ...input,
+      roomId: input.roomId,
+      handle: input.handle,
+      displayName: input.displayName,
+      roleSummary: input.roleSummary,
+      ...(input.workspacePath?.trim() ? { workspacePath: input.workspacePath.trim() } : {}),
+      ...(input.allowedRepoKeys?.length ? { allowedRepoKeys: input.allowedRepoKeys } : {}),
+      ...(input.agentPreset ? { agentPreset: input.agentPreset } : {}),
+      ...(input.dailyTokenLimit !== undefined ? { dailyTokenLimit: input.dailyTokenLimit } : {}),
     })
     this.closeDialog()
     return res.binding
