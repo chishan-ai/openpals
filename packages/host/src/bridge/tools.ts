@@ -64,6 +64,7 @@ export interface RoomToolsDeps {
   readonly getRoomNode: () => RoomNode | undefined
   readonly getTurnContext: () => ClaimedTurnContext
   readonly recheckPermissions: () => void
+  readonly readSkill?: (skillId: string) => { ok: true; id: string; name: string; bodyMd: string } | { ok: false; error: string }
 }
 
 function normalizeHandleInput(raw: string): string {
@@ -888,6 +889,46 @@ export function installRoomTools(agentCtx: Context, deps: RoomToolsDeps): () => 
           }
         }
         return projectSingleTask(task, taskDeps, node.view.current)
+      },
+    }),
+
+    defineTool({
+      name: 'room_read_skill',
+      description: 'Read the full SKILL.md instructions for a local skill enabled on this agent.',
+      isConcurrencySafe: () => true,
+      parameters: {
+        skill_id: {
+          type: 'string',
+          description: 'Skill identifier from the enabled skills index',
+          required: true,
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            id: { type: 'string', required: true },
+            name: { type: 'string', required: true },
+            body_md: { type: 'string', required: true },
+          },
+        },
+        render: (_args, value) => [{ type: 'text', text: value.body_md }],
+      },
+      async execute(args) {
+        deps.recheckPermissions()
+        if (!deps.readSkill) {
+          throw new Error('Local skills are not available for this agent')
+        }
+        const res = deps.readSkill(args.skill_id)
+        if (!res.ok) {
+          throw new Error(res.error)
+        }
+        return {
+          id: res.id,
+          name: res.name,
+          body_md: res.bodyMd,
+        }
       },
     }),
 

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   IconPlusOutlineRegular,
@@ -9,6 +9,7 @@ import {
   useDismissOnOutsidePointer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
+  ActorId,
   ActorView,
   AgentActivityState,
   ChannelId,
@@ -72,6 +73,9 @@ export function ChannelView(props: {
   readonly onStartReplyThread: (rootMessageId: MessageId) => void
   readonly onSelectTask?: (taskId: TaskId) => void
   readonly onQuickNewTask?: () => void
+  readonly onOpenAgentDetail?: (actorId: ActorId) => void
+  readonly draftPrefill?: string | null
+  readonly onConsumeDraftPrefill?: () => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [draft, setDraft] = useState('')
@@ -85,6 +89,14 @@ export function ChannelView(props: {
 
   const composerWrapRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+
+  useEffect(() => {
+    if (props.draftPrefill) {
+      setDraft(prev => (prev.trim() ? `${prev.trimEnd()} ${props.draftPrefill}` : props.draftPrefill!))
+      props.onConsumeDraftPrefill?.()
+      textareaRef.current?.focus()
+    }
+  }, [props.draftPrefill, props.onConsumeDraftPrefill])
   const composerIme = useImeCompositionGuard()
   useDismissOnOutsidePointer(composerWrapRef, mentionMenuOpen, setMentionMenuOpen)
   useDismissOnOutsidePointer(composerWrapRef, plusMenuOpen, setPlusMenuOpen)
@@ -271,11 +283,13 @@ export function ChannelView(props: {
                 {/* Avatar */}
                 <div
                   className="mp-mono"
+                  onClick={sender && !isHuman ? () => props.onOpenAgentDetail?.(sender.actorId) : undefined}
                   style={{
                     width: '28px',
                     height: '28px',
                     borderRadius: '999px',
                     flexShrink: 0,
+                    cursor: sender && !isHuman && props.onOpenAgentDetail ? 'pointer' : 'default',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
@@ -300,11 +314,15 @@ export function ChannelView(props: {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <span
                       className="mp-mono"
+                      onClick={sender && !isHuman ? () => props.onOpenAgentDetail?.(sender.actorId) : undefined}
                       style={{
                         fontSize: '12px',
                         fontWeight: 500,
                         lineHeight: '18px',
-                        color: 'var(--dsw-alias-label-primary)',
+                        cursor: sender && !isHuman && props.onOpenAgentDetail ? 'pointer' : 'default',
+                        color: sender && !isHuman && props.onOpenAgentDetail
+                          ? 'var(--dsw-alias-state-business-primary)'
+                          : 'var(--dsw-alias-label-primary)',
                       }}
                     >
                       @{sender?.handle ?? msg.senderActorId}

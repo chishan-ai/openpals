@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { DEFAULT_GENERAL_CHANNEL_ID, type MessageId, type TaskId } from 'openpals-protocol'
+import { AgentDetailPage } from './components/AgentDetailPage.js'
 import { ChannelView } from './components/ChannelView.js'
 import { EmptyState } from './components/EmptyState.js'
 import { ExecutionDrawer } from './components/ExecutionDrawer.js'
@@ -125,11 +126,23 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
       matching.find(e => e.status === 'running') ??
       matching[0]
     if (target) {
-      model.selectExecutionRun(target.runId, true)
-    } else {
-      model.openInspectorTab('execution')
+      model.selectExecutionRun(target.runId, false)
     }
+    model.openAgentDetail(actorId as typeof state.activeAgentId & string, 'activity')
   }
+
+  const activeDetailActor = state.activeAgentId
+    ? activeRoom?.actors.find(a => a.actorId === state.activeAgentId)
+    : undefined
+  const activeDetailOwner = activeDetailActor?.ownerHumanActorId
+    ? activeRoom?.actors.find(a => a.actorId === activeDetailActor.ownerHumanActorId)
+    : undefined
+  const activeDetailBinding = activeSummary && activeDetailActor
+    ? state.bindings.find(b => b.roomId === activeSummary.roomId && b.actorId === activeDetailActor.actorId)
+    : undefined
+  const activeDetailPayload = activeSummary && activeDetailActor
+    ? state.agentDetailByKey[`${activeSummary.roomId}::${activeDetailActor.actorId}`]
+    : undefined
 
   return (
     <div data-testid="openpals-workspace-page" className="mp-root">
@@ -182,6 +195,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
             room={activeRoom}
             localNodeId={state.localNodeId}
             activeChannelId={channelId}
+            activeAgentId={state.activeAgentId}
             channelUnread={state.channelUnreadByRoom[activeSummary.roomId] ?? {}}
             bindings={state.bindings}
             online={online}
@@ -195,6 +209,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
             onOpenBindAgent={() => model.openDialog({ kind: 'bind_agent', roomId: activeSummary.roomId })}
             onUnbindAgent={actorId => void model.unbindAgent(activeSummary.roomId, actorId)}
             onOpenAgentSession={actorId => handleInspectLocalAgent(actorId)}
+            onOpenAgentDetail={actorId => model.openAgentDetail(actorId, 'overview')}
             t={t}
           />
 
@@ -280,33 +295,105 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
               </div>
             )}
 
-            <ChannelView
-              channelId={channelId}
-              channelName={channelName}
-              captainNodeId={activeRoom.room?.captainNodeId}
-              onlineNodeIds={activeRoom.onlineNodeIds}
-              activeThreadId={state.activeThreadId}
-              messages={channelMessages}
-              threads={activeRoom.threads}
-              tasks={activeRoom.tasks}
-              actors={activeRoom.actors}
-              activities={activeRoom.agentActivities}
-              online={online}
-              connecting={activeSummary.connection === 'connecting'}
-              onSendMessage={(bodyMd, blocks) => model.sendMessage({ channelId, bodyMd, blocks })}
-              onOpenThread={tid => model.selectThread(tid)}
-              onStartReplyThread={handleStartReplyThread}
-              onSelectTask={handleSelectTaskFromMessage}
-              onQuickNewTask={() => {
-                model.openInspectorTab('tasks')
-                setCreatingTaskOpen(true)
-              }}
-              t={t}
-            />
+            {activeDetailActor ? (
+              <AgentDetailPage
+                roomId={activeSummary.roomId}
+                channelName={channelName}
+                actor={activeDetailActor}
+                ownerActor={activeDetailOwner}
+                actors={activeRoom.actors}
+                channels={activeRoom.channels}
+                tasks={activeRoom.tasks}
+                memoryDocs={activeRoom.memoryDocs}
+                messagesByChannel={activeRoom.messagesByChannel}
+                onlineNodeIds={activeRoom.onlineNodeIds}
+                activity={activeRoom.agentActivities.find(a => a.actorId === activeDetailActor.actorId)}
+                online={online}
+                localBinding={activeDetailBinding}
+                detail={activeDetailPayload}
+                mounts={roomMounts}
+                executions={roomExecutions}
+                pendingApprovals={roomApprovals}
+                selectedRunId={state.selectedRunId}
+                streamByRunId={state.streamByRunId}
+                agentPresets={state.agentPresets}
+                uiWorkspaceAvailable={state.uiWorkspaceAvailable}
+                activeTab={state.activeAgentTab}
+                onBack={() => model.closeAgentDetail()}
+                onSelectTab={tab => model.selectAgentDetailTab(tab)}
+                onMentionInChannel={prefill => model.prefillMentionInChannel(prefill)}
+                onJumpToTask={(tid) => {
+                  model.closeAgentDetail()
+                  handleSelectTaskFromMessage(tid)
+                }}
+                onJumpToMessage={(cid, tid) => {
+                  model.selectChannel(cid)
+                  if (tid) model.selectThread(tid)
+                }}
+                onOpenManageMounts={() => model.openDialog({ kind: 'mount_repo', roomId: activeSummary.roomId })}
+                onLoadDetail={async () => {
+                  await model.loadAgentDetail(activeSummary.roomId, activeDetailActor.actorId)
+                }}
+                onUpdateConfig={patch => model.updateAgentConfig(activeSummary.roomId, activeDetailActor.actorId, patch)}
+                onWriteMemory={async (contentMd) => {
+                  await model.writeAgentMemory(activeSummary.roomId, activeDetailActor.actorId, contentMd)
+                }}
+                onSetEnabled={enabled => model.setAgentEnabled(activeDetailActor.actorId, enabled)}
+                onUnbindAgent={async () => {
+                  await model.unbindAgent(activeSummary.roomId, activeDetailActor.actorId)
+                  model.closeAgentDetail()
+                }}
+                onSelectRun={runId => model.selectExecutionRun(runId, false)}
+                onDecideApproval={(id, d) => model.decideApproval(id, d)}
+                onStopTurn={runId => model.stopExecutionTurn(runId)}
+                onResetSession={runId => model.resetExecutionSession(runId)}
+                onCleanupWorktree={(runId, force) => model.cleanupExecutionWorktree(runId, force)}
+                onGetDiff={runId => model.getExecutionDiff(runId)}
+                onEditMount={mount => model.openDialog({ kind: 'mount_repo', roomId: activeSummary.roomId, editingMount: mount })}
+                onRemoveMount={repoKey => model.removeRepoMount(activeSummary.roomId, repoKey)}
+                onOpenLegacySession={
+                  uiWorkspace
+                    ? (actorId) => {
+                        void model.ensureAgentSession(activeSummary.roomId, actorId).then((sid) => {
+                          getUiWorkspace()?.openSession(sid)
+                        })
+                      }
+                    : undefined
+                }
+                t={t}
+              />
+            ) : (
+              <ChannelView
+                channelId={channelId}
+                channelName={channelName}
+                captainNodeId={activeRoom.room?.captainNodeId}
+                onlineNodeIds={activeRoom.onlineNodeIds}
+                activeThreadId={state.activeThreadId}
+                messages={channelMessages}
+                threads={activeRoom.threads}
+                tasks={activeRoom.tasks}
+                actors={activeRoom.actors}
+                activities={activeRoom.agentActivities}
+                online={online}
+                connecting={activeSummary.connection === 'connecting'}
+                draftPrefill={state.channelDraftPrefill}
+                onConsumeDraftPrefill={() => model.clearChannelDraftPrefill()}
+                onSendMessage={(bodyMd, blocks) => model.sendMessage({ channelId, bodyMd, blocks })}
+                onOpenThread={tid => model.selectThread(tid)}
+                onStartReplyThread={handleStartReplyThread}
+                onSelectTask={handleSelectTaskFromMessage}
+                onOpenAgentDetail={actorId => model.openAgentDetail(actorId, 'overview')}
+                onQuickNewTask={() => {
+                  model.openInspectorTab('tasks')
+                  setCreatingTaskOpen(true)
+                }}
+                t={t}
+              />
+            )}
           </div>
 
-          {/* Optional Column 4: ThreadPane */}
-          {threadPaneOpen && (
+          {/* Optional Column 4: ThreadPane (hidden while AgentDetailPage is open) */}
+          {threadPaneOpen && !activeDetailActor && (
             <ThreadPane
               thread={activeThread}
               draftRootMessage={draftRootMessage}
@@ -458,7 +545,9 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, t }: Workspace
                   localNodeId={state.localNodeId}
                   isCaptain={activeSummary.role === 'captain'}
                   online={online}
+                  activeAgentId={state.activeAgentId}
                   onKickNode={nodeId => model.kickNode(activeSummary.roomId, nodeId)}
+                  onOpenAgentDetail={actorId => model.openAgentDetail(actorId, 'overview')}
                   t={t}
                 />
               ) : (

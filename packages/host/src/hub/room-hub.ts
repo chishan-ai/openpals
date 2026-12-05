@@ -1512,8 +1512,8 @@ export class RoomHub {
                 .prepare(`
                   INSERT INTO actors (
                     actor_id, node_id, kind, owner_human_actor_id, handle, display_name,
-                    role_summary, capabilities_json, enabled, created_at
-                  ) VALUES (?, ?, 'member_agent', ?, ?, ?, ?, ?, 1, ?)
+                    role_summary, capabilities_json, profile_json, enabled, created_at
+                  ) VALUES (?, ?, 'member_agent', ?, ?, ?, ?, ?, ?, 1, ?)
                 `)
                 .run(
                   targetActorId,
@@ -1523,6 +1523,7 @@ export class RoomHub {
                   action.displayName,
                   action.roleSummary,
                   JSON.stringify(action.capabilities ?? []),
+                  action.profile ? JSON.stringify(action.profile) : '{}',
                   nowMs,
                 )
               const actor = mapActorRow(
@@ -1540,10 +1541,14 @@ export class RoomHub {
             }
             targetActorId = existingAgent.actor_id as ActorId
             const seq = reserveSeq('actor.upserted')
+            const nextProfileJson = action.profile !== undefined
+              ? JSON.stringify(action.profile)
+              : (existingAgent.profile_json ?? '{}')
+            const nextEnabled = action.preserveEnabled ? existingAgent.enabled : 1
             this.db
               .prepare(`
                 UPDATE actors
-                SET handle = ?, display_name = ?, role_summary = ?, capabilities_json = ?, enabled = 1
+                SET handle = ?, display_name = ?, role_summary = ?, capabilities_json = ?, profile_json = ?, enabled = ?
                 WHERE actor_id = ?
               `)
               .run(
@@ -1551,6 +1556,8 @@ export class RoomHub {
                 action.displayName,
                 action.roleSummary,
                 JSON.stringify(action.capabilities ?? []),
+                nextProfileJson,
+                nextEnabled,
                 targetActorId,
               )
             const actor = mapActorRow(
@@ -1570,8 +1577,8 @@ export class RoomHub {
             .prepare(`
               INSERT INTO actors (
                 actor_id, node_id, kind, owner_human_actor_id, handle, display_name,
-                role_summary, capabilities_json, enabled, created_at
-              ) VALUES (?, ?, 'member_agent', ?, ?, ?, ?, ?, 1, ?)
+                role_summary, capabilities_json, profile_json, enabled, created_at
+              ) VALUES (?, ?, 'member_agent', ?, ?, ?, ?, ?, ?, 1, ?)
             `)
             .run(
               targetActorId,
@@ -1581,6 +1588,7 @@ export class RoomHub {
               action.displayName,
               action.roleSummary,
               JSON.stringify(action.capabilities ?? []),
+              action.profile ? JSON.stringify(action.profile) : '{}',
               nowMs,
             )
           const actor = mapActorRow(

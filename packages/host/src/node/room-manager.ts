@@ -15,7 +15,11 @@ import {
   resolveInviteWebSocketUrl,
   type ActorId,
   type ActorView,
+  type AgentAvatarSpec,
+  type AgentDetailPayload,
   type AgentPresetOption,
+  type AgentSecurityMode,
+  type AgentWakeStrategy,
   type ApprovalDecision,
   type BaselinePart,
   type CommandAction,
@@ -37,6 +41,7 @@ import {
   type RepoIsolationMode,
   type RepoKey,
   type RoomId,
+  type SkillId,
   type SyncFrame,
 } from 'openpals-protocol'
 import {
@@ -310,6 +315,37 @@ export class RoomManager {
 
   subscribeExecutionStream(runId: string, fn: (ev: ExecutionStreamEvent) => void): () => void {
     return this.agentBridge.subscribeStream(runId, fn)
+  }
+
+  getAgentDetail(roomId: RoomId, actorId: ActorId): AgentDetailPayload {
+    return this.agentBridge.getAgentDetail(roomId, actorId)
+  }
+
+  async updateAgentConfig(
+    roomId: RoomId,
+    actorId: ActorId,
+    patch: {
+      displayName?: string
+      roleSummary?: string
+      capabilities?: string[]
+      avatar?: AgentAvatarSpec | null
+      starterPrompts?: string[]
+      customInstructions?: string
+      agentPreset?: string | null
+      allowedRepoKeys?: RepoKey[] | null
+      securityMode?: AgentSecurityMode
+      wakeStrategy?: AgentWakeStrategy
+      dailyTokenLimit?: number | null
+      enabledSkillIds?: SkillId[]
+      publishedSkillIds?: SkillId[]
+      disabledTools?: string[]
+    },
+  ): Promise<AgentDetailPayload> {
+    return this.agentBridge.updateAgentConfig(roomId, actorId, patch)
+  }
+
+  writeAgentMemory(roomId: RoomId, actorId: ActorId, contentMd: string): { memoryContent: string; memoryBytes: number } {
+    return this.agentBridge.writeAgentMemory(roomId, actorId, contentMd)
   }
 
   get workerPort(): number {

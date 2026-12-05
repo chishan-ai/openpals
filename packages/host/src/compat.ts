@@ -23,9 +23,11 @@ export type { Agent, SessionId, UserMessage }
 import type {} from '@deepseek-ai/dsh-workspace'
 import type {
   AgentPresetOption,
+  AgentSecurityMode,
   ChannelId,
   ExecutionStreamEvent,
   Handle,
+  LocalToolItem,
   LocalWorkspaceSummary,
   MessageId,
   RoomId,
@@ -143,8 +145,13 @@ export function restrictResidentTools(ctx: Context, agentCtx: Context): () => vo
   return agentCtx.tools.restrict({ allow: available })
 }
 
-/** Register static `room:policy` section (order 610), `room:identity` (order 125), and optional `room:memory` (order 130). */
-export function registerRoomPrompt(agentCtx: Context, identityText: string, memoryText?: string): () => void {
+/** Register static `room:policy` (610), `room:identity` (125), optional `room:instructions` (127), `room:skills_index` (128), and `room:memory` (130). */
+export function registerRoomPrompt(
+  agentCtx: Context,
+  identityText: string,
+  memoryText?: string,
+  extra?: { customInstructions?: string; skillsIndexText?: string },
+): () => void {
   const disposeSection = agentCtx.systemPrompt.section({
     name: 'room:policy',
     order: 610,
@@ -158,6 +165,26 @@ export function registerRoomPrompt(agentCtx: Context, identityText: string, memo
     interpolate: false,
     text: identityText,
   })
+  const customInstructions = extra?.customInstructions?.trim()
+  const disposeInstructions = customInstructions
+    ? agentCtx.systemPrompt.context({
+        name: 'room:instructions',
+        order: 127,
+        required: false,
+        interpolate: false,
+        text: `Owner standing instructions for this agent:\n${customInstructions}`,
+      })
+    : undefined
+  const skillsIndexText = extra?.skillsIndexText?.trim()
+  const disposeSkillsIndex = skillsIndexText
+    ? agentCtx.systemPrompt.context({
+        name: 'room:skills_index',
+        order: 128,
+        required: false,
+        interpolate: false,
+        text: skillsIndexText,
+      })
+    : undefined
   const disposeMemory = memoryText && memoryText.trim().length > 0
     ? agentCtx.systemPrompt.context({
         name: 'room:memory',
@@ -169,6 +196,8 @@ export function registerRoomPrompt(agentCtx: Context, identityText: string, memo
     : undefined
   return () => {
     disposeMemory?.()
+    disposeSkillsIndex?.()
+    disposeInstructions?.()
     disposeContext()
     disposeSection()
   }
@@ -182,21 +211,102 @@ const LOCAL_TEAM_TOOL_NAMES = new Set([
 ])
 
 /**
- * Disable single-machine Agent Teams on a room-bound Session:
- * 1. Restrict `team_task_*` tools in `agent.ctx` (intersected with registered global tools).
- * 2. Call `await agentTeams.setEnabled(agent, false)` when `agentTeams` is mounted.
+ * Disable single-machine Agent Teams AND optional owner-disabled tools in ONE merged
+ * `agent.ctx.tools.restrict({ deny })` call so multiple restrict calls never overwrite each other.
+ * Core `room_*` tools and `wait_agent` can never be disabled.
  */
-export async function disableLocalTeam(ctx: Context, agent: Agent): Promise<void> {
-  const presentTeamTools = ctx.tools
+export async function disableLocalTeam(
+  ctx: Context,
+  agent: Agent,
+  extraDisabledTools?: readonly string[],
+): Promise<void> {
+  const denyWanted = new Set<string>(LOCAL_TEAM_TOOL_NAMES)
+  for (const name of extraDisabledTools ?? []) {
+    if (!name.startsWith('room_') && name !== 'wait_agent') {
+      denyWanted.add(name)
+    }
+  }
+  const presentDeniedTools = ctx.tools
     .definitions(undefined)
     .map(def => def.name)
-    .filter(name => LOCAL_TEAM_TOOL_NAMES.has(name))
-  if (presentTeamTools.length > 0) {
-    agent.ctx.tools.restrict({ deny: presentTeamTools })
+    .filter(name => denyWanted.has(name))
+  if (presentDeniedTools.length > 0) {
+    agent.ctx.tools.restrict({ deny: presentDeniedTools })
   }
   const teams = ctx.get('agentTeams')
   if (teams !== undefined) {
     await teams.setEnabled(agent, false)
+  }
+}
+
+const CORE_ROOM_TOOLS_META: ReadonlyArray<{ name: string; description: string }> = [
+  { name: 'room_list_members', description: 'List room teammates, roles, and online/activity status' },
+  { name: 'room_read_messages', description: 'Read channel/thread history or search room messages' },
+  { name: 'room_send_message', description: 'Post replies or announcements to room channels/threads' },
+  { name: 'room_task_list', description: 'Inspect shared room task board' },
+  { name: 'room_task_create', description: 'Create a shared task with dependencies and write scopes' },
+  { name: 'room_task_update', description: 'Claim, handoff, submit_review, approve, or complete tasks' },
+  { name: 'room_memory_read', description: 'Read shared room memory documents' },
+  { name: 'room_memory_write', description: 'Update versioned shared room memory documents' },
+  { name: 'room_read_skill', description: 'Load full SKILL.md instructions for an enabled local skill' },
+]
+
+/** Inspect room tools + host global/MCP tools for Agent Detail Page (owner-only). */
+export function listHostToolsForAgent(
+  ctx: Context,
+  disabledTools?: readonly string[],
+  securityMode?: AgentSecurityMode,
+): LocalToolItem[] {
+  const disabledSet = new Set(disabledTools ?? [])
+  const out: LocalToolItem[] = CORE_ROOM_TOOLS_META.map(t => ({
+    name: t.name,
+    category: 'room',
+    locked: true,
+    enabled: true,
+    description: t.description,
+  }))
+
+  let defs: readonly { readonly name: string; readonly description?: string }[] = []
+  try {
+    defs = ctx.tools.definitions(undefined)
+  } catch {
+    defs = []
+  }
+
+  for (const def of defs) {
+    const name = def.name
+    if (name.startsWith('room_') || LOCAL_TEAM_TOOL_NAMES.has(name)) continue
+    let category: LocalToolItem['category'] = 'other'
+    if (name === 'bash' || name.includes('shell') || name.includes('exec')) category = 'shell'
+    else if (name === 'edit' || name === 'write' || name.includes('write') || name.includes('delete')) category = 'write'
+    else if (READ_ONLY_GLOBAL_TOOLS.has(name)) category = 'read'
+    else if (name.includes(':') || name.startsWith('mcp_')) category = 'mcp'
+
+    const lockedByReadOnly = securityMode === 'read_only' && (category === 'write' || category === 'shell')
+    const locked = name === 'wait_agent' || lockedByReadOnly
+    const enabled = lockedByReadOnly ? false : (name === 'wait_agent' ? true : !disabledSet.has(name))
+    out.push({
+      name,
+      category,
+      locked,
+      enabled,
+      ...(def.description ? { description: def.description.slice(0, 300) } : {}),
+    })
+  }
+  return out
+}
+
+/** Return human-readable active default model label from DSH host. */
+export function getActiveDefaultModelLabel(ctx: Context): string {
+  const defaults = ctx.get('agentDefaultModel')
+  if (!defaults) return 'DSH Default'
+  try {
+    const sel = defaults.currentSelection()
+    const parts = [sel.provider, sel.model].filter(Boolean)
+    if (parts.length === 0) return 'DSH Default'
+    return `${parts.join(' / ')}${sel.reasoningEffort ? ` (${sel.reasoningEffort})` : ''}`
+  } catch {
+    return 'DSH Default'
   }
 }
 
@@ -286,6 +396,7 @@ export function installToolGuard(
   opts: {
     workspacePath: string
     isReadOnly?: () => boolean
+    isStrict?: () => boolean
     getWriteScopes: () => readonly string[]
     onActivity: (phase: RoomAgentActivityPhase, detail?: string) => void
     onRequestApproval?: (req: LocalApprovalRequest) => Promise<'allow' | 'deny' | 'cancel' | 'fallback_ask'>
@@ -325,7 +436,7 @@ export function installToolGuard(
         reason: `Lobby discussion session is read-only. Create or claim a room Task first so "${toolName}" runs in an isolated Task worktree.`,
       }
     }
-    if (toolName === 'edit' || toolName === 'write') {
+    if (!opts.isStrict?.() && (toolName === 'edit' || toolName === 'write')) {
       const argsRecord = typeof exec.arguments === 'object' && exec.arguments !== null
         ? (exec.arguments as Record<string, unknown>)
         : undefined

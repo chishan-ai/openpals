@@ -510,6 +510,24 @@ export class BrowserChannel {
         }))
         return
 
+      case 'agent.get_detail':
+        await this.replyRegistry(ws, frame.reqId, async () => ({
+          detail: this.manager.getAgentDetail(frame.roomId, frame.actorId),
+        }))
+        return
+
+      case 'agent.update_config':
+        await this.replyRegistry(ws, frame.reqId, async () => ({
+          detail: await this.manager.updateAgentConfig(frame.roomId, frame.actorId, frame.patch),
+        }))
+        return
+
+      case 'agent.memory_write':
+        await this.replyRegistry(ws, frame.reqId, async () =>
+          this.manager.writeAgentMemory(frame.roomId, frame.actorId, frame.contentMd),
+        )
+        return
+
       case 'approval.decide':
         await this.replyRegistry(ws, frame.reqId, async () => {
           const resolved = this.manager.resolveApproval(frame.approvalId, frame.decision, frame.reason)

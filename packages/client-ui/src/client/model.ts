@@ -8,7 +8,11 @@ import {
   type ActorId,
   type ActorView,
   type AgentActivityState,
+  type AgentAvatarSpec,
+  type AgentDetailPayload,
   type AgentPresetOption,
+  type AgentSecurityMode,
+  type AgentWakeStrategy,
   type ApprovalDecision,
   type BaselinePart,
   type BrowserUpstreamFrame,
@@ -40,6 +44,7 @@ import {
   type RepoKey,
   type RoomId,
   type RoomMetaView,
+  type SkillId,
   type SyncFrame,
   type TaskDepView,
   type TaskId,
@@ -59,6 +64,7 @@ export type DialogState =
   | { readonly kind: 'mount_repo'; readonly roomId: RoomId; readonly editingMount?: LocalRepoMount }
 
 export type InspectorTab = 'tasks' | 'members' | 'execution' | null
+export type AgentDetailTab = 'overview' | 'skills' | 'memory' | 'activity' | 'settings'
 
 export interface ActiveRoomViewState {
   readonly roomId: RoomId
@@ -97,6 +103,10 @@ export interface ClientRoomUiSnapshot {
   readonly activeChannelId: ChannelId
   readonly activeThreadId: ThreadId | null
   readonly draftThreadRootMessageId: MessageId | null
+  readonly activeAgentId: ActorId | null
+  readonly activeAgentTab: AgentDetailTab
+  readonly agentDetailByKey: Readonly<Record<string, AgentDetailPayload>>
+  readonly channelDraftPrefill: string | null
   readonly inspectorTab: InspectorTab
   readonly activeRoom: ActiveRoomViewState | null
   readonly searchQuery: string
@@ -222,6 +232,10 @@ export class ClientRoomModel {
     activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
     activeThreadId: null,
     draftThreadRootMessageId: null,
+    activeAgentId: null,
+    activeAgentTab: 'overview',
+    agentDetailByKey: {},
+    channelDraftPrefill: null,
     inspectorTab: 'tasks',
     activeRoom: null,
     searchQuery: '',
@@ -325,6 +339,8 @@ export class ClientRoomModel {
       activeChannelId: DEFAULT_GENERAL_CHANNEL_ID,
       activeThreadId: null,
       draftThreadRootMessageId: null,
+      activeAgentId: null,
+      activeAgentTab: 'overview',
       selectedRunId: null,
       activeRoom: roomId ? emptyActiveRoom(roomId) : null,
       searchQuery: '',
@@ -350,6 +366,7 @@ export class ClientRoomModel {
       activeChannelId: channelId,
       activeThreadId: null,
       draftThreadRootMessageId: null,
+      activeAgentId: null,
       channelUnreadByRoom: nextChannelUnread,
     })
     this.autoMarkActiveRoomRead()
@@ -896,6 +913,131 @@ export class ClientRoomModel {
       repoKey,
     })
     return Boolean(data?.removed)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Agent Detail Page (agent-detail-page.md v1.1)
+  // ---------------------------------------------------------------------------
+
+  openAgentDetail(actorId: ActorId, tab: AgentDetailTab = 'overview'): void {
+    const roomId = this.snapshot.activeRoomId
+    this.update({
+      activeAgentId: actorId,
+      activeAgentTab: tab,
+    })
+    if (roomId && this.snapshot.bindings.some(b => b.roomId === roomId && b.actorId === actorId)) {
+      void this.loadAgentDetail(roomId, actorId).catch(() => {
+        // Ignore transient offline/unbound errors; UI displays binding summary
+      })
+    }
+  }
+
+  closeAgentDetail(): void {
+    this.update({ activeAgentId: null })
+  }
+
+  selectAgentDetailTab(tab: AgentDetailTab): void {
+    this.update({ activeAgentTab: tab })
+  }
+
+  prefillMentionInChannel(text: string): void {
+    this.update({
+      activeAgentId: null,
+      channelDraftPrefill: text,
+    })
+  }
+
+  clearChannelDraftPrefill(): void {
+    if (this.snapshot.channelDraftPrefill !== null) {
+      this.update({ channelDraftPrefill: null })
+    }
+  }
+
+  async loadAgentDetail(roomId: RoomId, actorId: ActorId): Promise<AgentDetailPayload> {
+    const data = await this.callRegistry<{ detail: AgentDetailPayload }>({
+      kind: 'agent.get_detail',
+      roomId,
+      actorId,
+    })
+    const key = `${roomId}::${actorId}`
+    this.update({
+      agentDetailByKey: {
+        ...this.snapshot.agentDetailByKey,
+        [key]: data.detail,
+      },
+    })
+    return data.detail
+  }
+
+  async updateAgentConfig(
+    roomId: RoomId,
+    actorId: ActorId,
+    patch: {
+      displayName?: string
+      roleSummary?: string
+      capabilities?: string[]
+      avatar?: AgentAvatarSpec | null
+      starterPrompts?: string[]
+      customInstructions?: string
+      agentPreset?: string | null
+      allowedRepoKeys?: RepoKey[] | null
+      securityMode?: AgentSecurityMode
+      wakeStrategy?: AgentWakeStrategy
+      dailyTokenLimit?: number | null
+      enabledSkillIds?: SkillId[]
+      publishedSkillIds?: SkillId[]
+      disabledTools?: string[]
+    },
+  ): Promise<AgentDetailPayload> {
+    const data = await this.callRegistry<{ detail: AgentDetailPayload }>({
+      kind: 'agent.update_config',
+      roomId,
+      actorId,
+      patch,
+    })
+    const key = `${roomId}::${actorId}`
+    this.update({
+      agentDetailByKey: {
+        ...this.snapshot.agentDetailByKey,
+        [key]: data.detail,
+      },
+    })
+    return data.detail
+  }
+
+  async writeAgentMemory(roomId: RoomId, actorId: ActorId, contentMd: string): Promise<{ memoryContent: string; memoryBytes: number }> {
+    const data = await this.callRegistry<{ memoryContent: string; memoryBytes: number }>({
+      kind: 'agent.memory_write',
+      roomId,
+      actorId,
+      contentMd,
+    })
+    const key = `${roomId}::${actorId}`
+    const prev = this.snapshot.agentDetailByKey[key]
+    if (prev) {
+      this.update({
+        agentDetailByKey: {
+          ...this.snapshot.agentDetailByKey,
+          [key]: {
+            ...prev,
+            memoryContent: data.memoryContent,
+            memoryBytes: data.memoryBytes,
+          },
+        },
+      })
+    }
+    return data
+  }
+
+  async setAgentEnabled(actorId: ActorId, enabled: boolean): Promise<void> {
+    const res = await this.sendRoomCommand({
+      type: 'actor.set_enabled',
+      targetActorId: actorId,
+      enabled,
+    })
+    if (res.kind === 'err') {
+      throw new Error(res.message)
+    }
   }
 
   // ---------------------------------------------------------------------------

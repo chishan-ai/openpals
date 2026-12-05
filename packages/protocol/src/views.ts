@@ -103,6 +103,60 @@ export const NodeViewSchema = z.object({
 })
 export type NodeView = z.infer<typeof NodeViewSchema>
 
+export const AgentAvatarSpecSchema = z.object({
+  kind: z.enum(['initials', 'icon']),
+  icon: z.string().min(1).max(32).optional(),
+  color: z.string().min(1).max(24).optional(),
+})
+export type AgentAvatarSpec = z.infer<typeof AgentAvatarSpecSchema>
+
+export const SkillIdSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)
+export type SkillId = z.infer<typeof SkillIdSchema>
+
+export const PublishedSkillSummarySchema = z.object({
+  id: SkillIdSchema,
+  name: z.string().trim().min(1).max(80),
+  description: z.string().max(200),
+})
+export type PublishedSkillSummary = z.infer<typeof PublishedSkillSummarySchema>
+
+export const AgentPublicProfileSchema = z.object({
+  avatar: AgentAvatarSpecSchema.optional(),
+  starterPrompts: z.array(z.string().trim().min(1).max(200)).max(6).default([]),
+  publishedSkills: z.array(PublishedSkillSummarySchema).max(20).default([]),
+})
+export type AgentPublicProfile = z.infer<typeof AgentPublicProfileSchema>
+
+export const AgentSecurityModeSchema = z.enum(['read_only', 'standard', 'strict'])
+export type AgentSecurityMode = z.infer<typeof AgentSecurityModeSchema>
+
+export const AgentWakeStrategySchema = z.enum(['steer', 'queue'])
+export type AgentWakeStrategy = z.infer<typeof AgentWakeStrategySchema>
+
+export const LocalSkillSourceSchema = z.enum(['agent_local', 'repo', 'global'])
+export type LocalSkillSource = z.infer<typeof LocalSkillSourceSchema>
+
+export const LocalSkillItemSchema = z.object({
+  id: SkillIdSchema,
+  name: z.string().min(1).max(80),
+  description: z.string().max(400),
+  source: LocalSkillSourceSchema,
+  sourceLabel: z.string().max(120).optional(),
+  enabled: z.boolean(),
+  published: z.boolean(),
+  bodyPreview: z.string().max(32_768).optional(),
+})
+export type LocalSkillItem = z.infer<typeof LocalSkillItemSchema>
+
+export const LocalToolItemSchema = z.object({
+  name: z.string().min(1).max(120),
+  category: z.enum(['room', 'read', 'write', 'shell', 'mcp', 'other']),
+  locked: z.boolean(),
+  enabled: z.boolean(),
+  description: z.string().max(300).optional(),
+})
+export type LocalToolItem = z.infer<typeof LocalToolItemSchema>
+
 export const ActorViewSchema = z.object({
   actorId: ActorIdSchema,
   nodeId: NodeIdSchema,
@@ -112,6 +166,7 @@ export const ActorViewSchema = z.object({
   displayName: z.string().min(1).max(80),
   roleSummary: z.string().max(500),
   capabilities: z.array(z.string().min(1).max(64)),
+  profile: AgentPublicProfileSchema.optional(),
   enabled: z.boolean(),
   residentDailyTokens: z.number().int().positive().optional(),
   residentTokensToday: z.number().int().nonnegative(),
@@ -370,8 +425,27 @@ export const LocalAgentBindingSchema = z.object({
   dailyTokenLimit: z.number().int().positive().optional(),
   tokensUsedToday: z.number().int().nonnegative().optional(),
   sharedWorkspace: z.boolean(),
+  avatar: AgentAvatarSpecSchema.optional(),
+  starterPrompts: z.array(z.string().min(1).max(200)).max(6).optional(),
+  customInstructions: z.string().max(4_000).optional(),
+  securityMode: AgentSecurityModeSchema.optional(),
+  wakeStrategy: AgentWakeStrategySchema.optional(),
+  enabledSkillIds: z.array(SkillIdSchema).max(64).optional(),
+  publishedSkillIds: z.array(SkillIdSchema).max(20).optional(),
+  disabledTools: z.array(z.string().min(1).max(120)).max(64).optional(),
 })
 export type LocalAgentBinding = z.infer<typeof LocalAgentBindingSchema>
+
+export const AgentDetailPayloadSchema = z.object({
+  binding: LocalAgentBindingSchema,
+  memoryContent: z.string().max(16_384),
+  memoryBytes: z.number().int().nonnegative(),
+  skills: z.array(LocalSkillItemSchema),
+  tools: z.array(LocalToolItemSchema),
+  activeModelLabel: z.string().max(200),
+  needsSessionReset: z.boolean().optional(),
+})
+export type AgentDetailPayload = z.infer<typeof AgentDetailPayloadSchema>
 
 export const ModelVisibleTaskStatusSchema = z.enum([
   'pending',

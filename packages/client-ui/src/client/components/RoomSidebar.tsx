@@ -37,6 +37,7 @@ export function RoomSidebar(props: {
   readonly room: ActiveRoomViewState
   readonly localNodeId: NodeId | null
   readonly activeChannelId: ChannelId
+  readonly activeAgentId?: ActorId | null
   readonly channelUnread: Readonly<Record<string, number>>
   readonly bindings: readonly LocalAgentBinding[]
   readonly online: boolean
@@ -50,6 +51,7 @@ export function RoomSidebar(props: {
   readonly onOpenBindAgent: () => void
   readonly onUnbindAgent: (actorId: ActorId) => void
   readonly onOpenAgentSession?: (actorId: ActorId) => void
+  readonly onOpenAgentDetail?: (actorId: ActorId) => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [newChannel, setNewChannel] = useState('')
@@ -241,19 +243,26 @@ export function RoomSidebar(props: {
               const dirParts = rawDir ? rawDir.replace(/[\\/]+$/, '').split(/[\\/]/) : []
               const dirLabel = dirParts[dirParts.length - 1] || rawDir || props.t('discussionOnlyLabel')
               const roleLabel = b.roleSummary || dirLabel
+              const isSelectedAgent = props.activeAgentId === b.actorId
               return (
                 <div
                   key={b.actorId}
                   data-testid={`bound-agent-${b.handle}`}
+                  onClick={() => props.onOpenAgentDetail?.(b.actorId)}
                   style={{
                     padding: '8px',
                     borderRadius: 'var(--dsw-radius-md, 12px)',
-                    border: needsApproval
-                      ? '1px solid var(--dsw-alias-state-warn-primary, #d97706)'
-                      : 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
-                    background: needsApproval
-                      ? 'var(--dsw-alias-state-warn-tertiary, rgba(245, 158, 11, 0.08))'
-                      : 'var(--dsw-alias-bg-layer-1)',
+                    cursor: props.onOpenAgentDetail ? 'pointer' : 'default',
+                    border: isSelectedAgent
+                      ? '1px solid var(--dsw-alias-state-business-primary)'
+                      : needsApproval
+                        ? '1px solid var(--dsw-alias-state-warn-primary, #d97706)'
+                        : 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+                    background: isSelectedAgent
+                      ? 'var(--dsw-alias-state-business-tertiary, rgba(65, 118, 230, 0.08))'
+                      : needsApproval
+                        ? 'var(--dsw-alias-state-warn-tertiary, rgba(245, 158, 11, 0.08))'
+                        : 'var(--dsw-alias-bg-layer-1)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '3px',
@@ -267,7 +276,7 @@ export function RoomSidebar(props: {
                         fontSize: '12px',
                         fontWeight: 500,
                         lineHeight: '18px',
-                        color: 'var(--dsw-alias-label-primary)',
+                        color: isSelectedAgent ? 'var(--dsw-alias-state-business-primary)' : 'var(--dsw-alias-label-primary)',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -280,7 +289,10 @@ export function RoomSidebar(props: {
                       <button
                         type="button"
                         data-testid={`open-agent-session-${b.handle}`}
-                        onClick={() => props.onOpenAgentSession?.(b.actorId)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          props.onOpenAgentSession?.(b.actorId)
+                        }}
                         style={{
                           border: 'none',
                           background: 'transparent',
@@ -317,7 +329,10 @@ export function RoomSidebar(props: {
                     <button
                       type="button"
                       data-testid={`unbind-agent-${b.handle}`}
-                      onClick={() => props.onUnbindAgent(b.actorId)}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        props.onUnbindAgent(b.actorId)
+                      }}
                       style={{
                         border: 'none',
                         background: 'transparent',
@@ -414,16 +429,22 @@ export function RoomSidebar(props: {
 
             const isWarn = act?.phase === 'waiting_local_approval'
 
+            const isAgent = actor.kind !== 'human'
+            const isSelectedAgent = isAgent && props.activeAgentId === actor.actorId
             return (
               <div
                 key={actor.actorId}
+                onClick={isAgent ? () => props.onOpenAgentDetail?.(actor.actorId) : undefined}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
                   padding: '3px 6px',
+                  borderRadius: '6px',
                   fontSize: '12px',
                   minWidth: 0,
+                  cursor: isAgent && props.onOpenAgentDetail ? 'pointer' : 'default',
+                  background: isSelectedAgent ? 'var(--dsw-alias-state-business-tertiary, rgba(65, 118, 230, 0.08))' : 'transparent',
                 }}
               >
                 <StateDot state={dotState} size={8} />

@@ -10,6 +10,7 @@
 | [Development plan](design/development-plan.md) | v1.2 | P1/P2 scope cut, P0 stub retirement schedule, M0–M7 milestones, and test DoD |
 | [Workspace & lifecycle](design/workspace-and-lifecycle.md) | v1.1 | Four-layer decoupling (Room / LocalRepoMount / Agent Identity / Task Worktree), in-room approval, execution drawer, room repo mount UI & `BindAgentDialog` 3-state spec |
 | [Conversation & threading](design/conversation-and-threading.md) | v1.0 | Auto-threading for channel `@mention` replies, single-agent thread implicit wakeup, Hub dedup/coalescing, Thread Preview Strip, Smart ThreadPane, and Markdown rendering |
+| [Agent detail page](design/agent-detail-page.md) | v1.1 (reviewed) | Agent capability taxonomy & OpenPals tradeoffs, Owner vs Teammate dual-view 5-Tab detail page, Skills (`SKILL.md`) discovery & progressive injection, `MEMORY.md` editor, security modes & protocol extensions |
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 
