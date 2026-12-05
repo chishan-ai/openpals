@@ -2,14 +2,22 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, join, normalize, resolve } from 'node:path'
 import {
   ActorIdSchema,
+  AgentAvatarSpecSchema,
+  AgentSecurityModeSchema,
+  AgentWakeStrategySchema,
   HandleSchema,
   RepoKeySchema,
   RoomIdSchema,
+  SkillIdSchema,
   type ActorId,
+  type AgentAvatarSpec,
+  type AgentSecurityMode,
+  type AgentWakeStrategy,
   type Handle,
   type LocalAgentBinding,
   type RepoKey,
   type RoomId,
+  type SkillId,
 } from 'openpals-protocol'
 import { z } from 'zod'
 import { LocalFileError, atomicWriteJson, readJsonFile } from './local-files.js'
@@ -28,6 +36,14 @@ const PersistedBindingEntrySchema = z.object({
   dailyTokenLimit: z.number().int().positive().optional(),
   tokensUsedToday: z.number().int().nonnegative().default(0),
   budgetDayUtc: z.string().max(16).default(''),
+  avatar: AgentAvatarSpecSchema.optional(),
+  starterPrompts: z.array(z.string().min(1).max(200)).max(6).optional(),
+  customInstructions: z.string().max(4_000).optional(),
+  securityMode: AgentSecurityModeSchema.optional(),
+  wakeStrategy: AgentWakeStrategySchema.optional(),
+  enabledSkillIds: z.array(SkillIdSchema).max(64).optional(),
+  publishedSkillIds: z.array(SkillIdSchema).max(20).optional(),
+  disabledTools: z.array(z.string().min(1).max(120)).max(64).optional(),
 })
 export type PersistedAgentBinding = z.infer<typeof PersistedBindingEntrySchema>
 
@@ -125,6 +141,18 @@ export class AgentBindingsStore {
     }
   }
 
+  writeMemory(roomId: RoomId, actorId: ActorId, contentMd: string): { memoryContent: string; memoryBytes: number } {
+    const item = this.byKey.get(bindingKey(roomId, actorId))
+    const filePath = item?.memoryFilePath ?? this.defaultMemoryFilePath(roomId, actorId)
+    const trimmed = contentMd.slice(0, 16_384)
+    mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 })
+    writeFileSync(filePath, trimmed, { encoding: 'utf8', mode: 0o600 })
+    return {
+      memoryContent: trimmed,
+      memoryBytes: Buffer.byteLength(trimmed, 'utf8'),
+    }
+  }
+
   ensureMemoryFile(roomId: RoomId, actorId: ActorId, handle?: string): string {
     const item = this.byKey.get(bindingKey(roomId, actorId))
     const filePath = item?.memoryFilePath ?? this.defaultMemoryFilePath(roomId, actorId)
@@ -205,6 +233,14 @@ export class AgentBindingsStore {
       ...(input.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: input.dailyTokenLimit }),
       tokensUsedToday: prev?.tokensUsedToday ?? 0,
       budgetDayUtc: prev?.budgetDayUtc ?? '',
+      ...(prev?.avatar === undefined ? {} : { avatar: prev.avatar }),
+      ...(prev?.starterPrompts === undefined ? {} : { starterPrompts: prev.starterPrompts }),
+      ...(prev?.customInstructions === undefined ? {} : { customInstructions: prev.customInstructions }),
+      ...(prev?.securityMode === undefined ? {} : { securityMode: prev.securityMode }),
+      ...(prev?.wakeStrategy === undefined ? {} : { wakeStrategy: prev.wakeStrategy }),
+      ...(prev?.enabledSkillIds === undefined ? {} : { enabledSkillIds: prev.enabledSkillIds }),
+      ...(prev?.publishedSkillIds === undefined ? {} : { publishedSkillIds: prev.publishedSkillIds }),
+      ...(prev?.disabledTools === undefined ? {} : { disabledTools: prev.disabledTools }),
     })
 
     if (prev && prev.sessionId !== validated.sessionId) {
@@ -213,6 +249,61 @@ export class AgentBindingsStore {
     this.byKey.set(key, validated)
     this.bySessionId.set(validated.sessionId, validated)
     this.ensureMemoryFile(validated.roomId, validated.actorId, validated.handle)
+    this.persist()
+    return this.toPublicView(validated, this.computeSharedCanonicalPaths())
+  }
+
+  /** Apply partial detail-page config updates atomically to an existing local binding. */
+  updateConfig(
+    roomId: RoomId,
+    actorId: ActorId,
+    patch: {
+      displayName?: string
+      roleSummary?: string
+      avatar?: AgentAvatarSpec | null
+      starterPrompts?: string[]
+      customInstructions?: string
+      agentPreset?: string | null
+      allowedRepoKeys?: RepoKey[] | null
+      securityMode?: AgentSecurityMode
+      wakeStrategy?: AgentWakeStrategy
+      dailyTokenLimit?: number | null
+      enabledSkillIds?: SkillId[]
+      publishedSkillIds?: SkillId[]
+      disabledTools?: string[]
+    },
+  ): LocalAgentBinding | undefined {
+    const key = bindingKey(roomId, actorId)
+    const cur = this.byKey.get(key)
+    if (!cur) return undefined
+
+    const next: PersistedAgentBinding = {
+      ...cur,
+      ...(patch.displayName === undefined ? {} : { displayName: patch.displayName }),
+      ...(patch.roleSummary === undefined ? {} : { roleSummary: patch.roleSummary }),
+      ...(patch.starterPrompts === undefined ? {} : { starterPrompts: patch.starterPrompts }),
+      ...(patch.customInstructions === undefined ? {} : { customInstructions: patch.customInstructions }),
+      ...(patch.securityMode === undefined ? {} : { securityMode: patch.securityMode }),
+      ...(patch.wakeStrategy === undefined ? {} : { wakeStrategy: patch.wakeStrategy }),
+      ...(patch.enabledSkillIds === undefined ? {} : { enabledSkillIds: patch.enabledSkillIds }),
+      ...(patch.publishedSkillIds === undefined ? {} : { publishedSkillIds: patch.publishedSkillIds }),
+      ...(patch.disabledTools === undefined ? {} : { disabledTools: patch.disabledTools }),
+    }
+    if (patch.avatar === null) delete next.avatar
+    else if (patch.avatar !== undefined) next.avatar = patch.avatar
+
+    if (patch.agentPreset === null) delete next.agentPreset
+    else if (patch.agentPreset !== undefined) next.agentPreset = patch.agentPreset
+
+    if (patch.allowedRepoKeys === null) delete next.allowedRepoKeys
+    else if (patch.allowedRepoKeys !== undefined) next.allowedRepoKeys = patch.allowedRepoKeys
+
+    if (patch.dailyTokenLimit === null) delete next.dailyTokenLimit
+    else if (patch.dailyTokenLimit !== undefined) next.dailyTokenLimit = patch.dailyTokenLimit
+
+    const validated = PersistedBindingEntrySchema.parse(next)
+    this.byKey.set(key, validated)
+    this.bySessionId.set(validated.sessionId, validated)
     this.persist()
     return this.toPublicView(validated, this.computeSharedCanonicalPaths())
   }
@@ -307,6 +398,14 @@ export class AgentBindingsStore {
       ...(item.dailyTokenLimit === undefined ? {} : { dailyTokenLimit: item.dailyTokenLimit }),
       tokensUsedToday,
       sharedWorkspace,
+      ...(item.avatar === undefined ? {} : { avatar: item.avatar }),
+      ...(item.starterPrompts === undefined ? {} : { starterPrompts: item.starterPrompts }),
+      ...(item.customInstructions === undefined ? {} : { customInstructions: item.customInstructions }),
+      ...(item.securityMode === undefined ? {} : { securityMode: item.securityMode }),
+      ...(item.wakeStrategy === undefined ? {} : { wakeStrategy: item.wakeStrategy }),
+      ...(item.enabledSkillIds === undefined ? {} : { enabledSkillIds: item.enabledSkillIds }),
+      ...(item.publishedSkillIds === undefined ? {} : { publishedSkillIds: item.publishedSkillIds }),
+      ...(item.disabledTools === undefined ? {} : { disabledTools: item.disabledTools }),
     }
   }
 

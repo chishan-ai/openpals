@@ -3,6 +3,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   DEFAULT_GENERAL_CHANNEL_ID,
   type ActorId,
+  type AgentAvatarSpec,
+  type AgentDetailPayload,
+  type AgentPublicProfile,
+  type AgentSecurityMode,
+  type AgentWakeStrategy,
   type ApprovalDecision,
   type ChannelId,
   type ExecutionDiffSummary,
@@ -14,6 +19,7 @@ import {
   type PendingApprovalView,
   type RepoKey,
   type RoomId,
+  type SkillId,
   type TaskId,
   type TaskView,
   type ThreadId,
@@ -27,7 +33,9 @@ import {
   disableLocalTeam,
   disableLocalTeamOnBoundAgents,
   ensureRoomSession,
+  getActiveDefaultModelLabel,
   installToolGuard,
+  listHostToolsForAgent,
   lockLobbyReadOnlyPermissions,
   lockMemberPermissions,
   lockResidentPermissions,
@@ -47,6 +55,7 @@ import type { RoomNode } from '../node/room-node.js'
 import type { AgentBindingsStore, PersistedAgentBinding } from '../storage/bindings.js'
 import { buildExecutionRunId, ExecutionsStore } from '../storage/executions.js'
 import { detectVcsKind, RepoMountsStore } from '../storage/repo-mounts.js'
+import { AgentSkillManager } from '../storage/skills.js'
 import {
   cleanupTaskWorktree,
   defaultWorktreeBranch,
@@ -149,6 +158,7 @@ export class AgentBridge {
   private readonly store: AgentBindingsStore
   readonly repoMounts: RepoMountsStore
   readonly executions: ExecutionsStore
+  readonly skills: AgentSkillManager
   private readonly getRoomNode: (roomId: RoomId) => RoomNode | undefined
   private readonly coalesceWindowMs: number
   private readonly now: () => number
@@ -182,6 +192,7 @@ export class AgentBridge {
     this.store = opts.bindingsStore
     this.repoMounts = opts.repoMountsStore ?? new RepoMountsStore(opts.bindingsStore.baseDir)
     this.executions = opts.executionsStore ?? new ExecutionsStore(opts.bindingsStore.baseDir)
+    this.skills = new AgentSkillManager(opts.bindingsStore.baseDir)
     this.getRoomNode = opts.getRoomNode
     this.coalesceWindowMs = opts.coalesceWindowMs ?? DEFAULT_COALESCE_WINDOW_MS
     this.now = opts.now ?? (() => Date.now())
@@ -706,14 +717,15 @@ export class AgentBridge {
     const effectiveRunId = run?.runId ?? buildExecutionRunId(roomId, actorId, 'lobby')
     const effectiveCwd = run?.worktreePath ?? run?.cwd ?? persisted.workspacePath ?? this.store.ensureAgentDir(roomId, actorId)
 
-    await disableLocalTeam(this.ctx, agent)
+    await disableLocalTeam(this.ctx, agent, persisted.disabledTools)
     if (this.disposed) return
 
     // Clean up any stale disposer if the session was unloaded and resumed or reinstalled
     this.activeInstalledAgents.delete(sessionKey)
     this.activeInstalledDisposers.get(sessionKey)?.()
 
-    if (run?.readOnly) {
+    const forceReadOnly = persisted.securityMode === 'read_only'
+    if (forceReadOnly || run?.readOnly) {
       lockLobbyReadOnlyPermissions(agent.session)
     } else {
       lockMemberPermissions(agent.session)
@@ -736,7 +748,19 @@ export class AgentBridge {
       run,
     })
     const memoryText = this.store.readMemory(roomId, actorId)
-    const offPrompt = registerRoomPrompt(agent.ctx, identityPrompt, memoryText)
+    const skillItems = this.skills.listForAgent({
+      roomId,
+      actorId,
+      mounts: this.repoMounts.listForRoom(roomId),
+      ...(persisted.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: persisted.allowedRepoKeys }),
+      ...(persisted.enabledSkillIds === undefined ? {} : { enabledSkillIds: persisted.enabledSkillIds }),
+      ...(persisted.publishedSkillIds === undefined ? {} : { publishedSkillIds: persisted.publishedSkillIds }),
+    })
+    const skillsIndexText = this.skills.formatSkillsIndexPrompt(skillItems)
+    const offPrompt = registerRoomPrompt(agent.ctx, identityPrompt, memoryText, {
+      ...(persisted.customInstructions === undefined ? {} : { customInstructions: persisted.customInstructions }),
+      ...(skillsIndexText ? { skillsIndexText } : {}),
+    })
 
     const isOverBudget = (): boolean => {
       const latest = this.store.getPersisted(roomId, actorId)
@@ -791,7 +815,12 @@ export class AgentBridge {
 
     const offGuard = installToolGuard(agent, {
       workspacePath: effectiveCwd,
-      isReadOnly: () => Boolean(run?.readOnly && !hasOwnedInProgressTask()),
+      isReadOnly: () => {
+        const latest = this.store.getPersisted(roomId, actorId)
+        if (latest?.securityMode === 'read_only') return true
+        return Boolean(run?.readOnly && !hasOwnedInProgressTask())
+      },
+      isStrict: () => this.store.getPersisted(roomId, actorId)?.securityMode === 'strict',
       getWriteScopes: () => {
         const liveView = this.getRoomNode(roomId)?.view.current
         if (!liveView) return []
@@ -835,11 +864,23 @@ export class AgentBridge {
       getRoomNode: () => this.getRoomNode(roomId),
       getTurnContext: tracker.getCurrentTurnContext,
       recheckPermissions: () => {
-        if (run?.readOnly && !hasOwnedInProgressTask()) {
+        const latest = this.store.getPersisted(roomId, actorId)
+        if (latest?.securityMode === 'read_only' || (run?.readOnly && !hasOwnedInProgressTask())) {
           lockLobbyReadOnlyPermissions(agent.session)
         } else {
           lockMemberPermissions(agent.session)
         }
+      },
+      readSkill: (skillId) => {
+        const latest = this.store.getPersisted(roomId, actorId)
+        return this.skills.readEnabledSkillBody({
+          roomId,
+          actorId,
+          mounts: this.repoMounts.listForRoom(roomId),
+          ...(latest?.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: latest.allowedRepoKeys }),
+          ...(latest?.enabledSkillIds === undefined ? {} : { enabledSkillIds: latest.enabledSkillIds }),
+          skillId,
+        })
       },
     })
 
@@ -885,28 +926,52 @@ export class AgentBridge {
     return undefined
   }
 
+  private resolveAllowedMount(
+    roomId: RoomId,
+    persisted: PersistedAgentBinding,
+    preferredRepoKey?: RepoKey,
+  ) {
+    const allowed = persisted.allowedRepoKeys
+    if (allowed !== undefined) {
+      if (allowed.length === 0) return undefined
+      if (preferredRepoKey && allowed.includes(preferredRepoKey)) {
+        const hit = this.repoMounts.get(roomId, preferredRepoKey)
+        if (hit) return hit
+      }
+      for (const rk of allowed) {
+        const hit = this.repoMounts.get(roomId, rk)
+        if (hit) return hit
+      }
+      return undefined
+    }
+    return (preferredRepoKey ? this.repoMounts.get(roomId, preferredRepoKey) : undefined)
+      ?? this.repoMounts.get(roomId, 'default')
+  }
+
   private async ensureExecutionRunForWake(
     node: RoomNode,
     persisted: PersistedAgentBinding,
     taskId?: TaskId,
   ): Promise<ExecutionRunView> {
     const { roomId, actorId, handle } = persisted
-    if (!taskId) {
+    const discussionOnly = persisted.allowedRepoKeys !== undefined && persisted.allowedRepoKeys.length === 0
+    if (!taskId || persisted.securityMode === 'read_only') {
       const lobbyRunId = buildExecutionRunId(roomId, actorId, 'lobby')
       const existing = this.executions.get(lobbyRunId)
       if (existing) return existing
-      const mount = this.repoMounts.get(roomId, 'default')
-      const hasDir = Boolean(mount?.localPath ?? persisted.workspacePath)
-      const readOnly = !hasDir || Boolean(
-        mount && mount.vcsKind === 'git' && mount.isolationMode === 'auto_worktree' && !mount.allowLobbyWrite,
-      )
+      const mount = this.resolveAllowedMount(roomId, persisted)
+      const fallbackWorkspace = discussionOnly ? undefined : persisted.workspacePath
+      const hasDir = Boolean(mount?.localPath ?? fallbackWorkspace)
+      const readOnly = persisted.securityMode === 'read_only'
+        || !hasDir
+        || Boolean(mount && mount.vcsKind === 'git' && mount.isolationMode === 'auto_worktree' && !mount.allowLobbyWrite)
       const created = this.executions.upsert({
         roomId,
         actorId,
         handle,
         scope: 'lobby',
         sessionId: persisted.sessionId,
-        cwd: mount?.localPath ?? persisted.workspacePath ?? this.store.ensureAgentDir(roomId, actorId),
+        cwd: mount?.localPath ?? fallbackWorkspace ?? this.store.ensureAgentDir(roomId, actorId),
         isolationMode: mount?.isolationMode,
         readOnly,
         status: 'idle',
@@ -924,8 +989,8 @@ export class AgentBridge {
 
     const task = node.view.current.tasks.find(t => t.taskId === taskId)
     const repoKey: RepoKey = task?.repoKey ?? 'default'
-    const mount = this.repoMounts.get(roomId, repoKey) ?? this.repoMounts.get(roomId, 'default')
-    const basePath = mount?.localPath ?? persisted.workspacePath
+    const mount = this.resolveAllowedMount(roomId, persisted, repoKey)
+    const basePath = mount?.localPath ?? (discussionOnly ? undefined : persisted.workspacePath)
     if (!basePath) {
       const noMountRun = this.executions.upsert({
         roomId,
@@ -1197,6 +1262,171 @@ export class AgentBridge {
         if (oldest !== undefined) this.seenWakeSet.delete(oldest)
       }
     }
+  }
+
+  /** Load full owner-only detail payload for Agent Detail Page (skills, tools, MEMORY.md, active model). */
+  getAgentDetail(roomId: RoomId, actorId: ActorId): AgentDetailPayload {
+    const binding = this.store.get(roomId, actorId)
+    const persisted = this.store.getPersisted(roomId, actorId)
+    if (!binding || !persisted) {
+      throw new Error(`Local agent (${roomId}, ${actorId}) is not bound on this machine`)
+    }
+    const memoryContent = this.store.readMemory(roomId, actorId)
+    const skills = this.skills.listForAgent({
+      roomId,
+      actorId,
+      mounts: this.repoMounts.listForRoom(roomId),
+      ...(persisted.allowedRepoKeys === undefined ? {} : { allowedRepoKeys: persisted.allowedRepoKeys }),
+      ...(persisted.enabledSkillIds === undefined ? {} : { enabledSkillIds: persisted.enabledSkillIds }),
+      ...(persisted.publishedSkillIds === undefined ? {} : { publishedSkillIds: persisted.publishedSkillIds }),
+    })
+    const tools = listHostToolsForAgent(this.ctx, persisted.disabledTools, persisted.securityMode)
+    const activeModelLabel = getActiveDefaultModelLabel(this.ctx)
+    return {
+      binding,
+      memoryContent,
+      memoryBytes: Buffer.byteLength(memoryContent, 'utf8'),
+      skills,
+      tools,
+      activeModelLabel,
+    }
+  }
+
+  /**
+   * Update local + remote agent configuration with Hub-first dual-write consistency (agent-detail-page.md v1.1):
+   * - If any remote-visible field changes, send `actor.upsert_agent` to Hub FIRST and commit `bindings.json` only after `ack`.
+   * - Pure local-only updates work even while the room is offline.
+   * - Immediately clears `budget_paused` activity when daily token budget is raised or removed.
+   */
+  async updateAgentConfig(
+    roomId: RoomId,
+    actorId: ActorId,
+    patch: {
+      displayName?: string
+      roleSummary?: string
+      capabilities?: string[]
+      avatar?: AgentAvatarSpec | null
+      starterPrompts?: string[]
+      customInstructions?: string
+      agentPreset?: string | null
+      allowedRepoKeys?: RepoKey[] | null
+      securityMode?: AgentSecurityMode
+      wakeStrategy?: AgentWakeStrategy
+      dailyTokenLimit?: number | null
+      enabledSkillIds?: SkillId[]
+      publishedSkillIds?: SkillId[]
+      disabledTools?: string[]
+    },
+  ): Promise<AgentDetailPayload> {
+    const persisted = this.store.getPersisted(roomId, actorId)
+    if (!persisted) {
+      throw new Error(`Local agent (${roomId}, ${actorId}) is not bound on this machine`)
+    }
+
+    const nextEnabledSkillIds = patch.enabledSkillIds ?? persisted.enabledSkillIds
+    const nextPublishedSkillIds = patch.publishedSkillIds ?? persisted.publishedSkillIds
+    const nextAllowedRepoKeys = patch.allowedRepoKeys === null
+      ? undefined
+      : (patch.allowedRepoKeys ?? persisted.allowedRepoKeys)
+
+    const nextSkills = this.skills.listForAgent({
+      roomId,
+      actorId,
+      mounts: this.repoMounts.listForRoom(roomId),
+      ...(nextAllowedRepoKeys === undefined ? {} : { allowedRepoKeys: nextAllowedRepoKeys }),
+      ...(nextEnabledSkillIds === undefined ? {} : { enabledSkillIds: nextEnabledSkillIds }),
+      ...(nextPublishedSkillIds === undefined ? {} : { publishedSkillIds: nextPublishedSkillIds }),
+    })
+    const nextPublishedSummaries = this.skills.buildPublishedSummaries(nextSkills)
+
+    const touchesRemote =
+      patch.displayName !== undefined
+      || patch.roleSummary !== undefined
+      || patch.capabilities !== undefined
+      || patch.avatar !== undefined
+      || patch.starterPrompts !== undefined
+      || patch.publishedSkillIds !== undefined
+      || (patch.enabledSkillIds !== undefined && (nextPublishedSkillIds?.length ?? 0) > 0)
+
+    if (touchesRemote) {
+      const node = this.getRoomNode(roomId)
+      if (!node || (node.connection.current !== 'connected' && node.connection.current !== 'hosting')) {
+        throw new Error('Room is offline; reconnect before updating shared agent profile fields')
+      }
+      const view = node.view.current
+      const humanActor = view.actors.find(a => a.nodeId === node.localNodeId && a.kind === 'human')
+      const existingActor = view.actors.find(a => a.actorId === actorId)
+      if (!humanActor) {
+        throw new Error('Local human actor not found in room')
+      }
+
+      const nextAvatar = patch.avatar === null
+        ? undefined
+        : (patch.avatar ?? persisted.avatar ?? existingActor?.profile?.avatar)
+      const nextStarterPrompts = patch.starterPrompts ?? persisted.starterPrompts ?? existingActor?.profile?.starterPrompts ?? []
+      const nextProfile: AgentPublicProfile = {
+        ...(nextAvatar === undefined ? {} : { avatar: nextAvatar }),
+        starterPrompts: nextStarterPrompts,
+        publishedSkills: nextPublishedSummaries,
+      }
+
+      const res = await node.send(humanActor.actorId, {
+        type: 'actor.upsert_agent',
+        actorId,
+        handle: persisted.handle,
+        displayName: patch.displayName ?? persisted.displayName ?? existingActor?.displayName ?? persisted.handle,
+        roleSummary: patch.roleSummary ?? persisted.roleSummary,
+        capabilities: patch.capabilities ?? existingActor?.capabilities ?? [],
+        profile: nextProfile,
+        preserveEnabled: true,
+      })
+      if (res.kind === 'err') {
+        throw new Error(`${res.code}: ${res.message}`)
+      }
+    }
+
+    this.store.updateConfig(roomId, actorId, patch)
+    this.onBindingsChanged?.()
+
+    // Clear budget_paused immediately if limit was raised or removed
+    if (patch.dailyTokenLimit !== undefined) {
+      const latest = this.store.getPersisted(roomId, actorId)
+      const utcDay = currentUtcDayString(this.now())
+      const used = this.store.tokensUsedOnDay(roomId, actorId, utcDay)
+      const underBudget = !latest?.dailyTokenLimit || used < latest.dailyTokenLimit
+      if (underBudget) {
+        const liveNode = this.getRoomNode(roomId)
+        liveNode?.sendActivity({
+          type: 'agent.activity',
+          actorId,
+          phase: 'idle',
+        })
+      }
+    }
+
+    const detail = this.getAgentDetail(roomId, actorId)
+    const runtimeFieldsChanged =
+      patch.customInstructions !== undefined
+      || patch.agentPreset !== undefined
+      || patch.securityMode !== undefined
+      || patch.enabledSkillIds !== undefined
+      || patch.disabledTools !== undefined
+      || patch.allowedRepoKeys !== undefined
+    const hasLiveSession = this.activeInstalledAgents.has(persisted.sessionId)
+      || this.executions.listForActor(roomId, actorId).some(r => this.activeInstalledAgents.has(r.sessionId))
+
+    return {
+      ...detail,
+      ...(runtimeFieldsChanged && hasLiveSession ? { needsSessionReset: true } : {}),
+    }
+  }
+
+  /** Write owner-edited local `MEMORY.md` (<= 16 KiB, 0600). */
+  writeAgentMemory(roomId: RoomId, actorId: ActorId, contentMd: string): { memoryContent: string; memoryBytes: number } {
+    if (!this.store.getPersisted(roomId, actorId)) {
+      throw new Error(`Local agent (${roomId}, ${actorId}) is not bound on this machine`)
+    }
+    return this.store.writeMemory(roomId, actorId, contentMd)
   }
 
   private clearBucketsForActor(roomId: RoomId, actorId: ActorId): void {

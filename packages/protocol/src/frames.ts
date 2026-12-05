@@ -15,7 +15,11 @@ import {
 import {
   ActorViewSchema,
   AgentActivityPhaseSchema,
+  AgentAvatarSpecSchema,
   AgentPresetOptionSchema,
+  AgentPublicProfileSchema,
+  AgentSecurityModeSchema,
+  AgentWakeStrategySchema,
   ApprovalDecisionSchema,
   ExecutionRunViewSchema,
   ExecutionStreamEventSchema,
@@ -30,6 +34,7 @@ import {
   PendingApprovalViewSchema,
   RepoIsolationModeSchema,
   RepoKeySchema,
+  SkillIdSchema,
   ThreadStatusSchema,
   WakeViewSchema,
 } from './views.js'
@@ -260,6 +265,11 @@ export const CommandActionSchema = z.discriminatedUnion('type', [
     displayName: z.string().trim().min(1).max(80),
     roleSummary: z.string().max(500),
     capabilities: z.array(z.string().min(1).max(64)).max(32).optional(),
+    profile: AgentPublicProfileSchema.refine(
+      val => utf8Encoder.encode(JSON.stringify(val)).byteLength <= 8 * 1024,
+      'actor.profile exceeds 8 KiB limit',
+    ).optional(),
+    preserveEnabled: z.boolean().optional(),
   }),
   z.object({
     type: z.literal('actor.set_enabled'),
@@ -593,6 +603,44 @@ export const BrowserUpstreamFrameSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('execution.unsubscribe'),
     runId: z.string().min(1).max(160),
+  }),
+  z.object({
+    kind: z.literal('agent.get_detail'),
+    reqId: z.string().min(1).max(80),
+    roomId: RoomIdSchema,
+    actorId: ActorIdSchema,
+  }),
+  z.object({
+    kind: z.literal('agent.update_config'),
+    reqId: z.string().min(1).max(80),
+    roomId: RoomIdSchema,
+    actorId: ActorIdSchema,
+    patch: z.object({
+      displayName: z.string().trim().min(1).max(80).optional(),
+      roleSummary: z.string().max(500).optional(),
+      capabilities: z.array(z.string().trim().min(1).max(64)).max(32).optional(),
+      avatar: AgentAvatarSpecSchema.nullable().optional(),
+      starterPrompts: z.array(z.string().trim().min(1).max(200)).max(6).optional(),
+      customInstructions: z.string().max(4_000).optional(),
+      agentPreset: z.string().min(1).max(120).nullable().optional(),
+      allowedRepoKeys: z.array(RepoKeySchema).max(32).nullable().optional(),
+      securityMode: AgentSecurityModeSchema.optional(),
+      wakeStrategy: AgentWakeStrategySchema.optional(),
+      dailyTokenLimit: z.number().int().positive().nullable().optional(),
+      enabledSkillIds: z.array(SkillIdSchema).max(64).optional(),
+      publishedSkillIds: z.array(SkillIdSchema).max(20).optional(),
+      disabledTools: z.array(z.string().min(1).max(120)).max(64).optional(),
+    }),
+  }),
+  z.object({
+    kind: z.literal('agent.memory_write'),
+    reqId: z.string().min(1).max(80),
+    roomId: RoomIdSchema,
+    actorId: ActorIdSchema,
+    contentMd: z.string().max(16_384).refine(
+      maxJsonUtf8Bytes(16 * 1024, 'memory.contentMd'),
+      'agent memory exceeds 16 KiB UTF-8 limit',
+    ),
   }),
   z.object({
     kind: z.literal('room.mark_read'),

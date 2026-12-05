@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS actors (
   display_name             TEXT NOT NULL,
   role_summary             TEXT NOT NULL DEFAULT '',
   capabilities_json        TEXT NOT NULL DEFAULT '[]',
+  profile_json             TEXT NOT NULL DEFAULT '{}',
   enabled                  INTEGER NOT NULL DEFAULT 1,
   resident_daily_tokens    INTEGER,
   resident_tokens_today    INTEGER NOT NULL DEFAULT 0,
@@ -284,6 +285,11 @@ export function migrateHubSchema(db: DatabaseSync): void {
       ON threads(root_message_id)
       WHERE root_message_id IS NOT NULL;
     `)
+
+    const actorCols = db.prepare('PRAGMA table_info(actors)').all() as { name: string }[]
+    if (!actorCols.some(c => c.name === 'profile_json')) {
+      db.exec("ALTER TABLE actors ADD COLUMN profile_json TEXT NOT NULL DEFAULT '{}'")
+    }
 
     const wakeCols = db.prepare('PRAGMA table_info(pending_wakes)').all() as { name: string }[]
     const hasTriggerMsgId = wakeCols.some(c => c.name === 'trigger_message_id')

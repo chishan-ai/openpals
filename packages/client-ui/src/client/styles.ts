@@ -454,6 +454,25 @@ body[data-ds-dark-theme] .mp-segmented-item[data-active='true'] {
   transition: width var(--ds-transition-duration, 0.2s) var(--ds-ease-in-out);
 }
 
+.mp-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  border: var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--dsw-font-family);
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.mp-input:focus {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
 /* HostRoomDialog — Provisioning Motion & 3-State UX */
 @keyframes mp-tunnel-bridge-grow {
   0% { transform: scaleX(0.05); opacity: 0.4; }

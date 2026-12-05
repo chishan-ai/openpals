@@ -213,6 +213,7 @@ describe('M4a AgentBindingsStore & 7 Scoped Room Tools (T1)', () => {
     expect(defs.map(d => d.name).sort()).toEqual([
       'room_list_members',
       'room_read_messages',
+      'room_read_skill',
       'room_send_message',
       'room_task_create',
       'room_task_get',

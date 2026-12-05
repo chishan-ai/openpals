@@ -1,11 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite'
 import {
+  AgentPublicProfileSchema,
   HandleSchema,
   createActorId,
   mintUuidV7Hex,
   type ActorId,
   type ActorKind,
   type ActorView,
+  type AgentPublicProfile,
   type AuthDecision,
   type DomainEvent,
   type Handle,
@@ -38,6 +40,7 @@ export interface ActorRow {
   display_name: string
   role_summary: string
   capabilities_json: string
+  profile_json?: string
   enabled: number
   resident_daily_tokens: number | null
   resident_tokens_today: number
@@ -57,7 +60,23 @@ export function mapNodeRow(row: NodeRow): NodeView {
   }
 }
 
+function parseActorProfile(raw?: string): AgentPublicProfile | undefined {
+  if (!raw || raw === '{}') return undefined
+  try {
+    const parsed = AgentPublicProfileSchema.safeParse(JSON.parse(raw))
+    if (!parsed.success) return undefined
+    const p = parsed.data
+    if (!p.avatar && p.starterPrompts.length === 0 && p.publishedSkills.length === 0) {
+      return undefined
+    }
+    return p
+  } catch {
+    return undefined
+  }
+}
+
 export function mapActorRow(row: ActorRow): ActorView {
+  const profile = parseActorProfile(row.profile_json)
   return {
     actorId: row.actor_id as ActorId,
     nodeId: row.node_id as NodeId,
@@ -67,6 +86,7 @@ export function mapActorRow(row: ActorRow): ActorView {
     displayName: row.display_name,
     roleSummary: row.role_summary,
     capabilities: JSON.parse(row.capabilities_json) as string[],
+    ...(profile === undefined ? {} : { profile }),
     enabled: row.enabled === 1,
     ...(row.resident_daily_tokens === null ? {} : { residentDailyTokens: row.resident_daily_tokens }),
     residentTokensToday: row.resident_tokens_today,

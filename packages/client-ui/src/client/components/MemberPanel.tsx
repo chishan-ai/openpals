@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
+  ActorId,
   ActorView,
   AgentActivityState,
   LocalAgentBinding,
@@ -26,7 +27,9 @@ export function MemberPanel(props: {
   readonly localNodeId: NodeId | null
   readonly isCaptain: boolean
   readonly online: boolean
+  readonly activeAgentId?: ActorId | null
   readonly onKickNode: (nodeId: NodeId) => Promise<void>
+  readonly onOpenAgentDetail?: (actorId: ActorId) => void
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
   const [fpMap, setFpMap] = useState<Record<string, string>>({})
@@ -189,15 +192,22 @@ export function MemberPanel(props: {
             const pct = dailyCap ? Math.min(100, Math.round((usedToday / dailyCap) * 100)) : 0
             const isOverCap = Boolean(dailyCap && usedToday >= dailyCap)
 
+            const isSelectedAgent = props.activeAgentId === ag.actorId
             return (
               <div
                 key={ag.actorId}
                 data-testid={`member-agent-${ag.handle}`}
+                onClick={() => props.onOpenAgentDetail?.(ag.actorId)}
                 style={{
                   padding: '10px',
                   borderRadius: 'var(--dsw-radius-lg, 16px)',
-                  border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
-                  background: 'var(--dsw-alias-bg-layer-1)',
+                  cursor: props.onOpenAgentDetail ? 'pointer' : 'default',
+                  border: isSelectedAgent
+                    ? '1px solid var(--dsw-alias-state-business-primary)'
+                    : 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+                  background: isSelectedAgent
+                    ? 'var(--dsw-alias-state-business-tertiary, rgba(65, 118, 230, 0.08))'
+                    : 'var(--dsw-alias-bg-layer-1)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '6px',
