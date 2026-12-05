@@ -1,6 +1,6 @@
 {
   "name": "openpals-protocol",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Shared wire frames, domain events, schemas, and E2EE handshake primitives for OpenPals",
   "license": "MIT",
   "type": "module",
