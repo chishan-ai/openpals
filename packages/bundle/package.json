@@ -1,6 +1,6 @@
 {
   "name": "openpals",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "OpenPals — Local-first E2EE multiplayer multi-agent collaboration rooms for DeepSeek Harness",
   "homepage": "https://github.com/chishan-ai/openpals#readme",
   "repository": {

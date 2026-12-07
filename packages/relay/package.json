@@ -1,6 +1,6 @@
 {
   "name": "openpals-relay",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Stateless E2EE blind ciphertext relay for OpenPals",
   "homepage": "https://github.com/chishan-ai/openpals#readme",
   "repository": {

@@ -1,6 +1,6 @@
 {
   "name": "openpals-client-ui",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Console workspace panel and room UI for OpenPals",
   "homepage": "https://github.com/chishan-ai/openpals#readme",
   "repository": {

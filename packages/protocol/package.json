@@ -1,6 +1,6 @@
 {
   "name": "openpals-protocol",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Shared wire frames, domain events, schemas, and E2EE handshake primitives for OpenPals",
   "homepage": "https://github.com/chishan-ai/openpals#readme",
   "repository": {
