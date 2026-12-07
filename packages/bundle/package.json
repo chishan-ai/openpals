@@ -1,16 +1,33 @@
 {
   "name": "openpals",
   "version": "0.2.8",
-  "description": "OpenPals — Multiplayer shared rooms and multi-agent collaboration plugin for DeepSeek Harness",
+  "description": "OpenPals — Local-first E2EE multiplayer multi-agent collaboration rooms for DeepSeek Harness",
+  "homepage": "https://github.com/chishan-ai/openpals#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chishan-ai/openpals.git",
+    "directory": "packages/bundle"
+  },
+  "bugs": {
+    "url": "https://github.com/chishan-ai/openpals/issues"
+  },
   "keywords": [
     "deepseek",
     "deepseek-harness",
+    "deepseek-harness-plugin",
     "dsh",
+    "dsh-plugin",
     "dsh-bundle",
+    "cordis",
+    "cordis-plugin",
     "openpals",
     "multiplayer",
     "multi-agent",
-    "e2ee"
+    "agent-teams",
+    "collaboration",
+    "local-first",
+    "e2ee",
+    "ai-coding"
   ],
   "license": "MIT",
   "type": "module",

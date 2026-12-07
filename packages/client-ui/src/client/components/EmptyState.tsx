@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { LocalRoomSummary, RoomId } from 'openpals-protocol'
 import type { OpenPalsLocaleKey } from '../i18n.js'
@@ -8,8 +9,22 @@ export function EmptyState(props: {
   readonly onSelectRoom: (roomId: RoomId) => void
   readonly onOpenHost: () => void
   readonly onOpenJoin: () => void
+  readonly onLaunchSoloSandbox?: () => Promise<unknown>
   readonly t: (k: OpenPalsLocaleKey) => string
 }) {
+  const [sandboxBusy, setSandboxBusy] = useState(false)
+
+  const handleSoloSandbox = async () => {
+    if (!props.onLaunchSoloSandbox || sandboxBusy) return
+    setSandboxBusy(true)
+    try {
+      await props.onLaunchSoloSandbox()
+    } catch {
+      // Error banner is handled by ClientRoomModel.lastError
+    } finally {
+      setSandboxBusy(false)
+    }
+  }
   return (
     <div
       data-testid="room-empty-state"
@@ -198,6 +213,39 @@ export function EmptyState(props: {
           </Button>
         </div>
       </div>
+
+      {/* Solo Dual-Agent Sandbox Strip (instant zero-teammate onboarding) */}
+      {props.onLaunchSoloSandbox && (
+        <div
+          data-testid="empty-solo-sandbox-strip"
+          style={{
+            width: '756px',
+            maxWidth: '100%',
+            padding: '12px 16px',
+            borderRadius: 'var(--dsw-radius-xl, 16px)',
+            border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l2)',
+            background: 'var(--dsw-alias-card-fill)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '12px',
+          }}
+        >
+          <span style={{ fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)', flex: 1, minWidth: '220px' }}>
+            {props.t('emptySoloSandboxHint')}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            data-testid="empty-solo-sandbox-btn"
+            disabled={sandboxBusy}
+            onClick={() => void handleSoloSandbox()}
+          >
+            {sandboxBusy ? props.t('emptySoloSandboxBusyBtn') : props.t('emptySoloSandboxBtn')}
+          </Button>
+        </div>
+      )}
 
       {/* Existing Rooms Quick Strip if any local rooms exist while activeRoomId is null */}
       {props.rooms.length > 0 && (

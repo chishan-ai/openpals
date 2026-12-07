@@ -2,6 +2,15 @@
   "name": "openpals-host",
   "version": "0.2.8",
   "description": "Host service, RoomHub, single-file hub-worker, RoomNode, and AgentBridge for OpenPals",
+  "homepage": "https://github.com/chishan-ai/openpals#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chishan-ai/openpals.git",
+    "directory": "packages/host"
+  },
+  "bugs": {
+    "url": "https://github.com/chishan-ai/openpals/issues"
+  },
   "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",

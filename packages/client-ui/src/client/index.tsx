@@ -35,6 +35,7 @@ import {
 } from './layout-utils.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
 import { suggestAgentHandle } from './dialogs/BindAgentDialog.js'
+import { extractInviteUri, formatTeamInviteMessage, getSoloSandboxPreset } from './invite-share-utils.js'
 import { installOpenPalsStyles } from './styles.js'
 
 export {
@@ -43,7 +44,10 @@ export {
   CONTEXT_DRAWER_DEFAULT_WIDTH,
   CONTEXT_DRAWER_MAX_WIDTH,
   CONTEXT_DRAWER_MIN_WIDTH,
+  extractInviteUri,
+  formatTeamInviteMessage,
   formatUiError,
+  getSoloSandboxPreset,
   resolveLayoutTier,
   resolveSidebarWidth,
   suggestAgentHandle,
@@ -366,6 +370,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, getLayout, t }
           onSelectRoom={id => model.selectRoom(id)}
           onOpenHost={() => model.openDialog({ kind: 'host' })}
           onOpenJoin={() => model.openDialog({ kind: 'join' })}
+          onLaunchSoloSandbox={() => model.launchSoloSandboxRoom(t('localeCode') === 'en' ? 'en' : 'zh')}
           t={t}
         />
       ) : (

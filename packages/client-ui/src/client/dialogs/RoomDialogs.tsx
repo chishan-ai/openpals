@@ -15,6 +15,7 @@ import type {
 } from 'openpals-protocol'
 import { formatUiError, type OpenPalsLocaleKey } from '../i18n.js'
 import { useImeCompositionGuard } from '../ime-utils.js'
+import { extractInviteUri, formatTeamInviteMessage } from '../invite-share-utils.js'
 import type { ActiveRoomViewState, DialogState } from '../model.js'
 import { BindAgentDialog } from './BindAgentDialog.js'
 import { MountRepoDialog } from './MountRepoDialog.js'
@@ -474,15 +475,17 @@ function JoinRoomDialog(props: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const canSubmit = inviteUri.trim().startsWith('dshm://') && !busy
+  const extractedUri = extractInviteUri(inviteUri)
+  const isWrappedMessage = Boolean(extractedUri && inviteUri.trim() !== extractedUri)
+  const canSubmit = extractedUri !== null && !busy
 
   const handleConfirm = async () => {
-    if (!canSubmit) return
+    if (!canSubmit || !extractedUri) return
     setBusy(true)
     setError(null)
     try {
       await props.onSubmit({
-        inviteUri: inviteUri.trim(),
+        inviteUri: extractedUri,
         ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
       })
     } catch (err) {
@@ -516,6 +519,18 @@ function JoinRoomDialog(props: {
             placeholder={props.t('inviteUriPlaceholder')}
             onChange={e => setInviteUri(e.target.value)}
           />
+          {isWrappedMessage && (
+            <span
+              data-testid="join-invite-extracted-hint"
+              style={{
+                fontSize: '11px',
+                lineHeight: '16px',
+                color: 'var(--dsw-alias-state-success-primary, #10B981)',
+              }}
+            >
+              {props.t('joinExtractedUriHint')}
+            </span>
+          )}
         </label>
 
         <div
@@ -580,6 +595,7 @@ function InviteDialog(props: {
 }) {
   const [invite, setInvite] = useState(props.initialInvite ?? '')
   const [copied, setCopied] = useState(false)
+  const [copiedCard, setCopiedCard] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -596,6 +612,7 @@ function InviteDialog(props: {
       const next = await props.onCreateInvite(props.roomId)
       setInvite(next)
       setCopied(false)
+      setCopiedCard(false)
     } catch (err) {
       setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
@@ -607,6 +624,20 @@ function InviteDialog(props: {
     if (!invite) return
     await writeClipboard(invite)
     setCopied(true)
+    setCopiedCard(false)
+  }
+
+  const handleCopyInviteCard = async () => {
+    if (!invite) return
+    const locale = props.t('localeCode') === 'en' ? 'en' : 'zh'
+    const cardText = formatTeamInviteMessage({
+      inviteUri: invite,
+      roomName: props.roomName,
+      locale,
+    })
+    await writeClipboard(cardText)
+    setCopiedCard(true)
+    setCopied(false)
   }
 
   const handleRevoke = async () => {
@@ -616,6 +647,7 @@ function InviteDialog(props: {
       await props.onRevokeInvites(props.roomId, true)
       setInvite('')
       setCopied(false)
+      setCopiedCard(false)
     } catch (err) {
       setError(formatUiError(err instanceof Error ? err.message : String(err), props.t))
     } finally {
@@ -731,9 +763,20 @@ function InviteDialog(props: {
                 {copied ? props.t('copiedBtn') : props.t('copyLinkBtn')}
               </Button>
             </div>
+            <span style={{ fontSize: '11px', lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)' }}>
+              {props.t('inviteCardShareHint')}
+            </span>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: '4px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', paddingTop: '4px', flexWrap: 'wrap' }}>
+            <Button
+              size="sm"
+              variant={copiedCard ? 'ghost' : 'outline'}
+              data-testid="copy-invite-card-btn"
+              onClick={() => void handleCopyInviteCard()}
+            >
+              {copiedCard ? props.t('copiedInviteCardBtn') : props.t('copyInviteCardBtn')}
+            </Button>
             <Button variant="primary" data-testid="invite-enter-room-btn" onClick={props.onClose}>
               {props.t('enterRoomBtn')}
             </Button>
@@ -747,8 +790,9 @@ function InviteDialog(props: {
           </span>
 
           {invite ? (
-            <div
-              style={{
+            <>
+              <div
+                style={{
                 padding: '8px 10px',
                 borderRadius: 'var(--dsw-radius-md, 12px)',
                 border: 'var(--dsh-hairline-width, 0.5px) solid var(--dsw-alias-border-l3)',
@@ -774,13 +818,27 @@ function InviteDialog(props: {
               </code>
               <Button
                 size="sm"
-                variant={copied ? 'ghost' : 'primary'}
+                variant={copied ? 'ghost' : 'outline'}
                 data-testid="copy-invite-btn"
                 onClick={() => void handleCopy()}
               >
                 {copied ? props.t('copiedBtn') : props.t('copyShortBtn')}
               </Button>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', paddingTop: '2px' }}>
+              <span style={{ fontSize: '11px', lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)', flex: 1, minWidth: '180px' }}>
+                {props.t('inviteCardShareHint')}
+              </span>
+              <Button
+                size="sm"
+                variant={copiedCard ? 'ghost' : 'primary'}
+                data-testid="copy-invite-card-btn"
+                onClick={() => void handleCopyInviteCard()}
+              >
+                {copiedCard ? props.t('copiedInviteCardBtn') : props.t('copyInviteCardBtn')}
+              </Button>
+            </div>
+          </>
           ) : (
             <div
               style={{

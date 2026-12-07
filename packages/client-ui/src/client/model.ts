@@ -1,5 +1,6 @@
 import type { ConnectionWebSocket } from '@deepseek-ai/dsh-client-connection/client'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import { getSoloSandboxPreset } from './invite-share-utils.js'
 import {
   BrowserDownstreamFrameSchema,
   DEFAULT_GENERAL_CHANNEL_ID,
@@ -494,6 +495,60 @@ export class ClientRoomModel {
     this.selectRoom(res.roomId)
     this.openDialog({ kind: 'invite', roomId: res.roomId, latestInvite: res.invite })
     return res
+  }
+
+  /**
+   * 1-click local dual-agent sandbox (onboarding-and-invite-sharing.md v1.0):
+   * Hosts a local-only `direct` room without popping the invite modal, idempotently
+   * binds two discussion-only local agents (`@fe-dev`, `@reviewer`), prefills a
+   * ready-to-send prompt (zero unsolicited token spend), and opens the Members tab.
+   */
+  async launchSoloSandboxRoom(locale: 'zh' | 'en'): Promise<{ roomId: RoomId }> {
+    const preset = getSoloSandboxPreset(locale)
+    this.update({ lastError: null })
+    try {
+      const res = await this.callRegistry<{ roomId: RoomId; invite: string }>(
+        {
+          kind: 'registry.host_open',
+          name: preset.roomName,
+          mode: 'direct',
+        },
+        12_000,
+      )
+      this.selectRoom(res.roomId)
+      this.closeDialog()
+
+      const existingHandles = new Set(
+        this.snapshot.bindings
+          .filter(b => b.roomId === res.roomId)
+          .map(b => b.handle.toLowerCase()),
+      )
+
+      for (const agent of preset.agents) {
+        if (existingHandles.has(agent.handle.toLowerCase())) continue
+        try {
+          await this.callRegistry<{ binding: LocalAgentBinding }>({
+            kind: 'registry.bind_local_agent',
+            roomId: res.roomId,
+            handle: agent.handle,
+            displayName: agent.displayName,
+            roleSummary: agent.roleSummary,
+          })
+          existingHandles.add(agent.handle.toLowerCase())
+        } catch {
+          // Idempotent re-entry: ignore already-bound handle conflicts in an existing sandbox room
+          // and clear the transient error banner written by callRegistry.
+          this.clearError()
+        }
+      }
+
+      this.prefillMentionInChannel(preset.starterPrompt)
+      this.openInspectorTab('members')
+      return { roomId: res.roomId }
+    } catch (err) {
+      this.update({ lastError: err instanceof Error ? err.message : String(err) })
+      throw err
+    }
   }
 
   async resumeHostingRoom(summary: LocalRoomSummary): Promise<void> {

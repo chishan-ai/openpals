@@ -2,6 +2,15 @@
   "name": "openpals-protocol",
   "version": "0.2.8",
   "description": "Shared wire frames, domain events, schemas, and E2EE handshake primitives for OpenPals",
+  "homepage": "https://github.com/chishan-ai/openpals#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chishan-ai/openpals.git",
+    "directory": "packages/protocol"
+  },
+  "bugs": {
+    "url": "https://github.com/chishan-ai/openpals/issues"
+  },
   "license": "MIT",
   "type": "module",
   "main": "./lib/index.js",

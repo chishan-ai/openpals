@@ -1,7 +1,9 @@
-# `OpenPals` L2 设计（v3.13）：模块接口、房间工具、控制台界面与 P0 验证
+# `OpenPals` L2 设计（v3.14）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；响应式三栏布局、DSH 宿主左侧栏自动收起与右侧单槽位互斥抽屉详见 [响应式三栏布局设计（`responsive-three-column-layout.md` v1.0）](responsive-three-column-layout.md)。
+> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；响应式三栏布局、DSH 宿主左侧栏自动收起与右侧单槽位互斥抽屉详见 [响应式三栏布局设计（`responsive-three-column-layout.md` v1.0）](responsive-three-column-layout.md)；欢迎页单人演练房与团队邀请文案分享详见 [新手单人演练房与团队邀请文案分享设计（`onboarding-and-invite-sharing.md` v1.0）](onboarding-and-invite-sharing.md)。
+>
+> **v3.14 说明**：承接 [新手单人演练房与团队邀请文案分享设计 v1.0](onboarding-and-invite-sharing.md)：（1）新增纯工具 `invite-share-utils.ts`（`formatTeamInviteMessage` / `extractInviteUri`），`InviteDialog` 增加一键复制带安装指引的中英双语邀请文案，`JoinRoomDialog` 支持粘贴整段聊天消息自动提取 `dshm://` 链接（严禁在提示中回显 `#psk`）；（2）`ClientRoomModel` 新增 `launchSoloSandboxRoom(locale)`，`EmptyState` 增加一键本地双 Agent 纯讨论演练房入口并预填协作示例词（零 Token 预消耗，无协议/后端变更）。
 >
 > **v3.13 说明**：承接 [响应式三栏布局设计 v1.0](responsive-three-column-layout.md)：（1）进入房间时通过可选 `ctx.layout` 幂等自动收起 DSH 宿主左侧栏，并按 `--dsh-frame-top-clearance` / `--dsh-frame-leading-clearance` 避让 macOS 红绿灯与展开控件；（2）`RoomInspector` 与 `ThreadPane` 合并为右侧单槽位互斥 `ContextDrawer`（默认 `380px`，支持 `320–520px` 拖拽调宽与本地记忆，话题顶栏提供一键返回 Inspector）；（3）新增 `wide`（`≥ 1100px`）/ `medium`（`800–1099px`）/ `narrow`（`< 800px`）三档响应式断点与可折叠精简 `RoomSidebar`（`220px` / `216px`）。
 >
