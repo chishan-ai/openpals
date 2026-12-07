@@ -34,6 +34,7 @@ import {
   type LayoutTier,
 } from './layout-utils.js'
 import { ClientRoomModel, type ClientRoomUiSnapshot } from './model.js'
+import { installCompanionSurfaces } from './companion.js'
 import { suggestAgentHandle } from './dialogs/BindAgentDialog.js'
 import { extractInviteUri, formatTeamInviteMessage, getSoloSandboxPreset } from './invite-share-utils.js'
 import { installOpenPalsStyles } from './styles.js'
@@ -873,7 +874,7 @@ function RoomWorkspacePage({ useRoomState, model, getUiWorkspace, getLayout, t }
   )
 }
 
-export const inject = ['slots', 'locale', 'connection']
+export const inject = ['slots', 'locale', 'connection', 'sidebarRightTabs', 'sidebarRight']
 
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => installOpenPalsStyles(), 'openpals-ui: styles')
@@ -885,6 +886,8 @@ export function apply(ctx: ClientContext): void {
   let layoutRef: ILayout | undefined
   const model = new ClientRoomModel(path => connection.openWebSocket(path))
   ctx.effect(() => () => model.dispose(), 'openpals-ui: ws model')
+
+  installCompanionSurfaces(ctx, model, t)
 
   ctx.inject(['uiWorkspace'], (wsCtx) => {
     uiWorkspaceRef = (wsCtx as unknown as { readonly uiWorkspace?: UiWorkspaceBridge }).uiWorkspace

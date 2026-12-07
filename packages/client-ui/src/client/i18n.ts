@@ -447,6 +447,20 @@ export const zh = {
   agentDetailEnableBtn: '重新启用',
   agentDetailRemoveBtn: '从房间移除',
   agentDetailOpenDetailBtn: '查看详情',
+
+  // P2.4 Companion room thread tab
+  roomThreadBtn: '房间',
+  roomThreadBtnTooltip: '打开关联房间的讨论串',
+  roomThreadTabTitle: '房间 Thread',
+  roomThreadUnboundTitle: '此会话未绑定房间',
+  roomThreadUnboundDesc: '绑定到房间的 Agent 会话才会显示讨论串；先在 OpenPals 工作台绑定一个 Agent。',
+  roomThreadInactiveTitle: '关联房间尚未激活',
+  roomThreadInactiveDesc: '工作台当前显示的是其它房间。切换过去之后，这里会同步这条讨论串。',
+  roomThreadInactiveBtn: '切换到该房间',
+  roomThreadSyncingTitle: '正在同步房间…',
+  roomThreadSyncingDesc: '房间已激活，等待第一帧数据到达。',
+  roomThreadEmptyTitle: '还没有讨论串',
+  roomThreadEmptyDesc: '这个房间暂时没有讨论串；到工作台发一条 @ 消息即可开启一条。',
 } as const
 
 export const en: Record<keyof typeof zh, string> = {
@@ -898,6 +912,20 @@ export const en: Record<keyof typeof zh, string> = {
   agentDetailEnableBtn: 'Re-enable agent',
   agentDetailRemoveBtn: 'Remove from room',
   agentDetailOpenDetailBtn: 'Details',
+
+  // P2.4 Companion room thread tab
+  roomThreadBtn: 'Room',
+  roomThreadBtnTooltip: 'Open the linked room thread',
+  roomThreadTabTitle: 'Room thread',
+  roomThreadUnboundTitle: 'This session is not bound to a room',
+  roomThreadUnboundDesc: 'Only Agent sessions bound to a room show a thread. Bind an Agent in the OpenPals workspace first.',
+  roomThreadInactiveTitle: 'The linked room is not active',
+  roomThreadInactiveDesc: 'The workspace is showing another room. Switch to this one and its thread syncs here.',
+  roomThreadInactiveBtn: 'Switch to this room',
+  roomThreadSyncingTitle: 'Syncing the room…',
+  roomThreadSyncingDesc: 'The room is active; waiting for the first sync frame.',
+  roomThreadEmptyTitle: 'No threads yet',
+  roomThreadEmptyDesc: 'This room has no discussion thread yet. Mention someone in the workspace to start one.',
 }
 
 export type OpenPalsLocaleKey = keyof typeof zh
