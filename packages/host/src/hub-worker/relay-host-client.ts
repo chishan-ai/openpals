@@ -177,10 +177,19 @@ export class RelayRoomHostClient {
     const curWs = this.ws
     this.ws = undefined
     if (curWs) {
+      curWs.on('error', () => {})
       try {
-        curWs.close(1000, 'room_stopped')
+        if (curWs.readyState === WebSocket.CONNECTING) {
+          curWs.terminate()
+        } else {
+          curWs.close(1000, 'room_stopped')
+        }
       } catch {
-        curWs.terminate()
+        try {
+          curWs.terminate()
+        } catch {
+          // Ignore terminate race
+        }
       }
     }
   }
@@ -369,7 +378,7 @@ export class RelayRoomHostClient {
         }
       })
 
-      ws.once('error', (err) => {
+      ws.on('error', (err) => {
         finish(err)
       })
 

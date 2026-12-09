@@ -66,6 +66,10 @@ export class DirectTransport implements Transport {
         if (settled) return
         settled = true
         cleanup()
+        // Keep a no-op error listener before terminate() because `ws` emits an
+        // async 'error' ("WebSocket was closed before the connection was
+        // established") when aborting a CONNECTING socket.
+        ws.on('error', () => {})
         try {
           ws.terminate()
         } catch {
