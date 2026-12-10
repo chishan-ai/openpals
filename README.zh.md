@@ -25,7 +25,7 @@
   <img src="./docs/assets/openpals-readme-demo.gif" alt="OpenPals 多人端到端加密 AI 编程协作房间演示" width="820" />
 </p>
 
-> 🎬 **观看 36 秒 1080p 有声首发预告片**：[前往 `v0.2.8` Release 查看 / 下载](https://github.com/chishan-ai/openpals/releases/tag/v0.2.8)
+> 🎬 **观看 36 秒 1080p 有声首发预告片**：[前往 B 站观看（中文版）](https://www.bilibili.com/video/BV1YnCBzsE6F/) · [Watch on YouTube (EN)](https://www.youtube.com/watch?v=9H4-7PH2FQw)
 
 ---
 
@@ -131,4 +131,9 @@ pnpm run release:npm
 
 - 玩法交流、问题咨询与房间分享：[GitHub Discussions](https://github.com/chishan-ai/openpals/discussions)
 - Bug 反馈与功能建议：[GitHub Issues](https://github.com/chishan-ai/openpals/issues)
+- 插件市场收录页：[awesome-dsh-plugin](https://awesome-dsh-plugin.com/p/chishan-ai/openpals--packages-bundle/) · [dshfind](https://dshfind.com/zh/plugins/chishan-ai/openpals)
 - 开源协议：[MIT](./LICENSE)
+
+---
+
+本项目授权 [DSH Plugin](https://dsh-plugin.org/) 收录本仓库，并在该站展示插件信息。

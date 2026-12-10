@@ -25,7 +25,7 @@
   <img src="./docs/assets/openpals-readme-demo.gif" alt="OpenPals live multiplayer E2EE AI coding room demo" width="820" />
 </p>
 
-> 🎬 **Watch the full 36s HD launch trailer (1080p with sound)**: [Watch / download in `v0.2.8` Release](https://github.com/chishan-ai/openpals/releases/tag/v0.2.8)
+> 🎬 **Watch the full 36s HD launch trailer (1080p with sound)**: [Watch on YouTube](https://www.youtube.com/watch?v=9H4-7PH2FQw) · [Bilibili (中文版)](https://www.bilibili.com/video/BV1YnCBzsE6F/)
 
 ---
 
@@ -131,4 +131,9 @@ pnpm run release:npm
 
 - Questions, ideas, or showcase rooms: [GitHub Discussions](https://github.com/chishan-ai/openpals/discussions)
 - Bug reports & feature requests: [GitHub Issues](https://github.com/chishan-ai/openpals/issues)
+- Plugin directories: [awesome-dsh-plugin](https://awesome-dsh-plugin.com/p/chishan-ai/openpals--packages-bundle/) · [dshfind](https://dshfind.com/en/plugins/chishan-ai/openpals)
 - License: [MIT](./LICENSE)
+
+---
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
