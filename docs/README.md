@@ -14,6 +14,7 @@
 | [Agent detail page](design/agent-detail-page.md) | v1.1 | Agent capability taxonomy & OpenPals tradeoffs, Owner vs Teammate dual-view 5-Tab detail page, Skills (`SKILL.md`) discovery & progressive injection, `MEMORY.md` editor, security modes & protocol extensions |
 | [Onboarding & invite sharing](design/onboarding-and-invite-sharing.md) | v1.0 | 1-click local dual-agent sandbox room on `EmptyState`, viral bilingual team invite card copy in `InviteDialog`, and smart `dshm://` URI extraction in `JoinRoomDialog` |
 | [Relay telemetry](design/relay-telemetry.md) | v1.1 | Stateless, zero-disk privacy-safe telemetry & built-in `/dashboard` for `openpals-relay` (daily-salted ephemeral HMAC deduplication, `/stats` JSON, `/metrics` Prometheus, token-gated dashboard with npm bot-baseline comparison) |
+| [Companion room thread tab](design/companion-room-thread.md) | v1.0 | P2.4 编码会话右侧伴随栏 `RoomThreadTab`：绑定解析、Thread 选择优先级、active-room 约束与显式激活语义 |
 
 Read L0 first, then L1, then L2. When documents disagree, the more detailed one wins (L2 > L1 > L0); fix the others in the same change.
 
