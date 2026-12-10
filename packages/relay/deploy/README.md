@@ -47,3 +47,24 @@ On the Hong Kong server (e.g., `/opt/openpals-relay`):
 - `RELAY_TRUST_PROXY=true` (`--trust-proxy`) is enabled in `compose.prod.yaml` so `openpals-relay` reads the **rightmost** `X-Forwarded-For` hop from Caddy (private/loopback reverse proxy only), isolating per-client-IP connection rate limits and preventing `X-Forwarded-For` spoofing.
 - The relay never sees `#psk`, plaintext messages, or room state and writes nothing to disk (`read_only: true`).
 - To migrate to a dedicated server later, deploy the same container on the new host and update the `relay.openpals.dev` DNS `A` record—no client update required.
+
+## 5. Privacy-Safe Usage Telemetry (`/stats` & `/metrics`)
+
+`openpals-relay` tracks aggregate in-memory usage metrics (approximate DAU via daily-salted ephemeral HMAC of authenticated client IPs, active rooms, peak concurrency, and relayed ciphertext volume) without writing anything to disk or retaining plaintext IPs/room IDs. Full design: [`docs/design/relay-telemetry.md`](../../../docs/design/relay-telemetry.md).
+
+- **Local JSON snapshot** (loopback / private Docker network only, no token required):
+  ```bash
+  curl -s http://127.0.0.1:8788/stats | jq .
+  ```
+- **Local Prometheus scrape**:
+  ```bash
+  curl -s http://127.0.0.1:8788/metrics
+  ```
+- **Public access protection**:
+  - `Caddyfile.snippet` returns `404` for `/stats` and `/metrics` on `https://relay.openpals.dev`.
+  - Even without Caddy blocking, `openpals-relay` itself rejects proxied requests (`X-Forwarded-For` / `X-Real-IP` / `Forwarded`) unless `RELAY_STATS_TOKEN` is configured and matched via `Authorization: Bearer <token>`.
+- **Optional daily archive on the host** (keeps the relay container stateless & `read_only: true`):
+  ```bash
+  # Example root/ops crontab (runs at 00:05 UTC daily and archives yesterday's frozen summary):
+  5 0 * * * curl -fsS http://127.0.0.1:8788/stats | jq -c '.yesterday // empty' >> /var/log/openpals-relay-daily.jsonl
+  ```

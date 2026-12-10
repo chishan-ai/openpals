@@ -2,6 +2,12 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server as HttpServer } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
+import {
+  DEFAULT_MAX_TRACKED_HASHES_PER_DAY,
+  RelayTelemetry,
+  type RelayCurrentStats,
+  type RelayTelemetrySnapshot,
+} from './telemetry.js'
 
 export const RELAY_PROTOCOL_VERSION = 1
 export const MAX_RELAY_PAYLOAD_BYTES = 256 * 1024
@@ -49,6 +55,16 @@ export interface BlindRelayOptions {
    * clients cannot spoof rate-limit buckets.
    */
   readonly trustProxy?: boolean
+  /**
+   * Optional Bearer token authorizing remote access to `GET /stats` and `GET /metrics`.
+   * Without a token, those endpoints are restricted to direct loopback / private-network requests
+   * with no proxy forwarding headers.
+   */
+  readonly statsToken?: string
+  /** Hard per-day cap on each deduplication hash set (default 50,000) to bound memory usage. */
+  readonly maxTrackedHashesPerDay?: number
+  /** Optional clock provider (defaults to `Date.now`) for deterministic telemetry testing. */
+  readonly now?: () => number
   /** Optional test-only packet observer for verifying E2EE blindness in test suites. */
   readonly onObservedFrame?: (frame: ObservedRelayFrame) => void
 }
@@ -153,6 +169,20 @@ function isTrustedProxyAddress(rawIp: string): boolean {
   return false
 }
 
+function parseRequestPath(rawUrl: string | undefined): string {
+  if (!rawUrl) return '/'
+  const qIdx = rawUrl.indexOf('?')
+  return qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
+}
+
+function hasProxyForwardHeaders(req: IncomingMessage): boolean {
+  return (
+    req.headers['x-forwarded-for'] !== undefined
+    || req.headers['x-real-ip'] !== undefined
+    || req.headers['forwarded'] !== undefined
+  )
+}
+
 /**
  * Stateless E2EE blind ciphertext relay server (`openpals-relay`, L1 §4.3):
  * - Zero disk persistence, zero inspection or logging of tokens or inner payloads.
@@ -174,6 +204,8 @@ export class BlindRelayServer {
   private readonly perSocketBytesPerSec: number
   private readonly perSocketBytesBurst: number
   private readonly trustProxy: boolean
+  private readonly statsTokenDigest: Buffer | undefined
+  private readonly telemetryTracker: RelayTelemetry
   private readonly onObservedFrame?: (frame: ObservedRelayFrame) => void
 
   private readonly rooms = new Map<string, RoomRecord>()
@@ -201,6 +233,12 @@ export class BlindRelayServer {
     this.perSocketBytesPerSec = opts.perSocketBytesPerSec ?? 16 * 1024 * 1024
     this.perSocketBytesBurst = opts.perSocketBytesBurst ?? 32 * 1024 * 1024
     this.trustProxy = opts.trustProxy ?? false
+    const trimmedStatsToken = opts.statsToken?.trim()
+    this.statsTokenDigest = trimmedStatsToken ? sha256DigestUtf8(trimmedStatsToken) : undefined
+    this.telemetryTracker = new RelayTelemetry({
+      maxTrackedHashesPerDay: opts.maxTrackedHashesPerDay ?? DEFAULT_MAX_TRACKED_HASHES_PER_DAY,
+      ...(opts.now ? { now: opts.now } : {}),
+    })
     this.onObservedFrame = opts.onObservedFrame
   }
 
@@ -233,6 +271,47 @@ export class BlindRelayServer {
     }
   }
 
+  telemetry(): RelayTelemetrySnapshot {
+    return this.telemetryTracker.snapshot(this.currentStatsSnapshot())
+  }
+
+  renderPrometheusMetrics(): string {
+    return this.telemetryTracker.renderPrometheus(this.currentStatsSnapshot())
+  }
+
+  private currentStatsSnapshot(): RelayCurrentStats {
+    const s = this.stats()
+    return {
+      ...s,
+      totalConnections: this.allSockets.size,
+    }
+  }
+
+  private authorizeStatsRequest(req: IncomingMessage): { readonly ok: true } | { readonly ok: false; readonly status: 401 | 403 } {
+    const authHeader = req.headers['authorization']
+    const rawAuth = Array.isArray(authHeader) ? authHeader[0] : authHeader
+    if (typeof rawAuth === 'string' && rawAuth.trim().length > 0) {
+      if (!this.statsTokenDigest) {
+        return { ok: false, status: 401 }
+      }
+      const match = /^Bearer\s+(.+)$/i.exec(rawAuth.trim())
+      const token = match?.[1]?.trim()
+      if (!token) {
+        return { ok: false, status: 401 }
+      }
+      const incomingDigest = sha256DigestUtf8(token)
+      return timingSafeEqual(incomingDigest, this.statsTokenDigest)
+        ? { ok: true }
+        : { ok: false, status: 401 }
+    }
+
+    const remote = req.socket.remoteAddress ?? ''
+    if (remote && isTrustedProxyAddress(remote) && !hasProxyForwardHeaders(req)) {
+      return { ok: true }
+    }
+    return { ok: false, status: this.statsTokenDigest ? 401 : 403 }
+  }
+
   async start(): Promise<{ host: string; port: number }> {
     if (this.closed) throw new Error('BlindRelayServer has been closed')
     if (this.boundAddress) return this.boundAddress
@@ -246,12 +325,47 @@ export class BlindRelayServer {
     this.wss = wss
 
     const server = createServer((req, res) => {
-      if (req.method === 'GET' && req.url === '/healthz') {
+      const path = parseRequestPath(req.url)
+      if (req.method === 'GET' && path === '/healthz') {
         const s = this.stats()
         const body = JSON.stringify({ ok: true, activeRooms: s.activeRooms, totalPeers: s.totalPeers })
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Content-Length': Buffer.byteLength(body),
+          'Cache-Control': 'no-store',
+        })
+        res.end(body)
+        return
+      }
+      if (req.method === 'GET' && (path === '/stats' || path === '/metrics')) {
+        const auth = this.authorizeStatsRequest(req)
+        if (!auth.ok) {
+          const headers: Record<string, string> = {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Cache-Control': 'no-store',
+          }
+          if (auth.status === 401) {
+            headers['WWW-Authenticate'] = 'Bearer'
+          }
+          res.writeHead(auth.status, headers)
+          res.end(auth.status === 401 ? 'Unauthorized' : 'Forbidden')
+          return
+        }
+        if (path === '/stats') {
+          const body = JSON.stringify(this.telemetry())
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Length': Buffer.byteLength(body),
+            'Cache-Control': 'no-store',
+          })
+          res.end(body)
+          return
+        }
+        const body = this.renderPrometheusMetrics()
+        res.writeHead(200, {
+          'Content-Type': 'text/plain; version=0.0.4; charset=utf-8',
+          'Content-Length': Buffer.byteLength(body),
+          'Cache-Control': 'no-store',
         })
         res.end(body)
         return
@@ -270,10 +384,14 @@ export class BlindRelayServer {
       }
       const ip = this.resolveClientIp(req)
       if (!this.allowIpUpgrade(ip)) {
+        this.telemetryTracker.recordRateLimited()
         this.rejectUpgrade(socket, '429 Too Many Requests', 'rate limited')
         return
       }
-      wss.handleUpgrade(req, socket, head, ws => this.handleConnection(ws))
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        this.telemetryTracker.recordWsUpgrade()
+        this.handleConnection(ws, ip)
+      })
     })
 
     const addr = await new Promise<{ host: string; port: number }>((resolve, reject) => {
@@ -343,7 +461,7 @@ export class BlindRelayServer {
   // Internal connection state machine
   // ---------------------------------------------------------------------------
 
-  private handleConnection(ws: WebSocket): void {
+  private handleConnection(ws: WebSocket, clientIp: string): void {
     this.allSockets.add(ws)
     let role: 'unauthenticated' | 'host' | 'peer' = 'unauthenticated'
     let boundRoom: RoomRecord | undefined
@@ -356,6 +474,7 @@ export class BlindRelayServer {
 
     const authTimer = setTimeout(() => {
       if (role === 'unauthenticated') {
+        this.telemetryTracker.recordAuthFailure()
         failAndClose('UNAUTHORIZED', 'Authentication timed out', 1008)
       }
     }, this.authTimeoutMs)
@@ -390,6 +509,7 @@ export class BlindRelayServer {
         byteLength: buf.byteLength,
         data: buf,
       })
+      this.telemetryTracker.recordBinaryRelayed(buf.byteLength, this.currentStatsSnapshot())
       targetWs.send(buf, { binary: true })
     }
 
@@ -423,6 +543,7 @@ export class BlindRelayServer {
       })
 
       if (!frameBucket.consume(1, now) || !byteBucket.consume(buf.byteLength, now)) {
+        this.telemetryTracker.recordRateLimited()
         failAndClose('RATE_LIMITED', 'Relay connection rate limit exceeded', 1008)
         return
       }
@@ -530,6 +651,7 @@ export class BlindRelayServer {
 
           if (room) {
             if (!timingSafeEqual(incomingHostDigest, room.hostTokenDigest)) {
+              this.telemetryTracker.recordAuthFailure()
               failAndClose('HOST_TOKEN_MISMATCH', 'hostToken does not match registered room host', 1008)
               return
             }
@@ -569,6 +691,7 @@ export class BlindRelayServer {
           clearTimeout(authTimer)
           role = 'host'
           boundRoom = room
+          this.telemetryTracker.recordHostBind(clientIp, roomId, this.currentStatsSnapshot())
           sendControl({ type: 'host_bound', roomId })
           return
         }
@@ -592,6 +715,7 @@ export class BlindRelayServer {
           const matchesJoin = timingSafeEqual(accessDigest, room.joinTokenDigest)
           const matchesDoor = timingSafeEqual(accessDigest, room.doorTokenDigest)
           if (!matchesJoin && !matchesDoor) {
+            this.telemetryTracker.recordAuthFailure()
             failAndClose('UNAUTHORIZED', 'Invalid relay access token', 1008)
             return
           }
@@ -610,6 +734,7 @@ export class BlindRelayServer {
           role = 'peer'
           boundRoom = room
           boundPeer = peer
+          this.telemetryTracker.recordClientJoin(clientIp, roomId, this.currentStatsSnapshot())
 
           // CRITICAL: Notify `hostSocket` (`peer_open`) BEFORE sending `client_joined` to client
           // so `hub-worker` creates the virtual duplex before the client's `ClientHello` arrives!
@@ -818,6 +943,7 @@ export class BlindRelayServer {
 
   private tickHeartbeat(): void {
     const now = Date.now()
+    this.telemetryTracker.rolloverIfNeeded(this.currentStatsSnapshot())
     const pingJson = JSON.stringify({ type: 'ping', ts: now })
     for (const ws of [...this.allSockets]) {
       const lastTouch = (ws as WebSocket & { __relayTouch?: () => number }).__relayTouch?.() ?? now
@@ -855,6 +981,7 @@ export interface RelayCliConfig {
   readonly maxRooms: number
   readonly maxPeersPerRoom: number
   readonly trustProxy: boolean
+  readonly statsToken: string | undefined
   readonly help: boolean
 }
 
@@ -870,6 +997,7 @@ export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
   let maxRooms = Number(process.env['RELAY_MAX_ROOMS'] ?? '1024')
   let maxPeersPerRoom = Number(process.env['RELAY_MAX_PEERS'] ?? '64')
   let trustProxy = parseBoolEnv(process.env['RELAY_TRUST_PROXY'])
+  let statsToken = process.env['RELAY_STATS_TOKEN']?.trim() || undefined
   let help = false
 
   for (let i = 0; i < argv.length; i++) {
@@ -896,6 +1024,10 @@ export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
       trustProxy = true
     } else if (arg === '--no-trust-proxy') {
       trustProxy = false
+    } else if (arg === '--stats-token') {
+      const next = argv[++i]
+      if (!next || !next.trim()) throw new Error('Missing value for --stats-token')
+      statsToken = next.trim()
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`)
     }
@@ -911,5 +1043,5 @@ export function parseRelayCliArgs(argv: readonly string[]): RelayCliConfig {
     throw new Error(`Invalid --max-peers-per-room value: ${maxPeersPerRoom}`)
   }
 
-  return { host, port, maxRooms, maxPeersPerRoom, trustProxy, help }
+  return { host, port, maxRooms, maxPeersPerRoom, trustProxy, statsToken, help }
 }
