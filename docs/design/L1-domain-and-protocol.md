@@ -1,7 +1,7 @@
 # `dsh-multiplayer` L1 设计（v6.11）：领域模型、存储、协议与 Agent 协同
 
 > [!NOTE]
-> **关联专项设计**：Room 代码库声明（`ProjectRepoSpec`）、本机目录映射（`LocalRepoMount`）、`bindings.json` v2 身份档案、`ExecutionRun`、房间级挂载与 `BindAgentDialog` 三态交互及本机内嵌审批 WS 帧扩展详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；自动进话题与单 Agent 隐式唤醒详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；云端盲中继的隐私友好聚合统计详见 [`openpals-relay` 隐私友好聚合统计设计（`relay-telemetry.md` v1.0）](relay-telemetry.md)。
+> **关联专项设计**：Room 代码库声明（`ProjectRepoSpec`）、本机目录映射（`LocalRepoMount`）、`bindings.json` v2 身份档案、`ExecutionRun`、房间级挂载与 `BindAgentDialog` 三态交互及本机内嵌审批 WS 帧扩展详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；自动进话题与单 Agent 隐式唤醒详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；云端盲中继的隐私友好聚合统计与内置看板详见 [`openpals-relay` 隐私友好聚合统计与内置看板设计（`relay-telemetry.md` v1.1）](relay-telemetry.md)。
 >
 > **v6.11 说明**：承接 [`openpals-relay` 隐私友好聚合统计设计 v1.0](relay-telemetry.md)，明确 §4.3 盲中继可在内存中维护基于每日随机轮换盐（ephemeral daily salt）的不可逆 HMAC 去重聚合计数（近似日活 IP、活跃房间数、峰值与转发字节数），跨 UTC 零点丢弃盐与哈希集合，严禁落盘或暴露明文 IP/房间号，外层 WS 协议零变更。
 >

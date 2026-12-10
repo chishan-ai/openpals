@@ -11,6 +11,10 @@ export {
   type RelayStats,
 } from './server.js'
 export {
+  DASHBOARD_CONTENT_SECURITY_POLICY,
+  renderRelayDashboardHtml,
+} from './dashboard.js'
+export {
   DEFAULT_MAX_TRACKED_HASHES_PER_DAY,
   RelayTelemetry,
   type RelayCurrentStats,

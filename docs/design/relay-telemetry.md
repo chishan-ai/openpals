@@ -1,4 +1,4 @@
-# `openpals-relay` 隐私友好聚合统计设计（v1.0）
+# `openpals-relay` 隐私友好聚合统计与内置看板设计（v1.1）
 
 > [!NOTE]
 > **关联文档**：
@@ -122,8 +122,9 @@ export interface RelayTelemetrySnapshot {
 | 端点 | 方法 | 响应格式 | 访问控制 |
 | :--- | :--- | :--- | :--- |
 | `/healthz` | `GET` | `application/json` | 公开（保持向后兼容：`{ ok, activeRooms, totalPeers }`） |
-| `/stats` | `GET` | `application/json; charset=utf-8` | 受控：见下方规则 |
-| `/metrics` | `GET` | `text/plain; version=0.0.4; charset=utf-8` | 受控：见下方规则 |
+| `/stats` | `GET` | `application/json; charset=utf-8` | 受控：内网/回环直连或 `Authorization: Bearer <RELAY_STATS_TOKEN>` |
+| `/metrics` | `GET` | `text/plain; version=0.0.4; charset=utf-8` | 受控：内网/回环直连或 `Authorization: Bearer <RELAY_STATS_TOKEN>` |
+| `/dashboard` | `GET` | `text/html; charset=utf-8` | 静态空壳页面（**不内嵌任何统计数据或凭据**）；浏览器端通过 `/stats` 拉取数据并受上述鉴权保护 |
 
 **访问控制规则（双保险）**：
 1. **中继应用层校验**（支持带 query string 的路径标准化解析，仅接受 `GET`）：
@@ -133,8 +134,30 @@ export interface RelayTelemetrySnapshot {
    - 若请求未携带 `Authorization` 头：
      - 仅当**直连私有/回环网络且无代理转发头**时放行：即 `req.socket.remoteAddress` 属于本机回环或 RFC1918/ULA 私有网段（适配宿主机 `curl 127.0.0.1:8788/stats` 经 Docker bridge NAT 访问，以及同 Docker 网络的 Prometheus 直接抓 `openpals-relay:8788/metrics`），**且**请求头中不存在 `x-forwarded-for`、`x-real-ip`、`forwarded`。
      - 否则：若配置了 `statsToken` 返回 `401 Unauthorized`，未配置返回 `403 Forbidden`。
-2. **边缘反代层拦截（Caddy）**：
-   - `packages/relay/deploy/Caddyfile.snippet` 默认对 `/stats` 与 `/metrics` 返回 `404`，确保公网域名 `https://relay.openpals.dev/stats` 与 `/metrics` 不可探测；若运维确需通过公网带 `RELAY_STATS_TOKEN` 远程抓取，可在 Caddyfile 中按注释移除该拦截块。
+2. **边缘反代层控制（Caddy）**：
+   - `packages/relay/deploy/Caddyfile.snippet` 默认仅拦截 `/metrics`（返回 `404`），或按部署策略选择：
+     - **纯内网模式（未配 `RELAY_STATS_TOKEN`）**：拦截 `/stats`、`/metrics`、`/dashboard` 返回 `404`；
+     - **公网看板模式（已配强随机 `RELAY_STATS_TOKEN`）**：放行 `/dashboard` 与 `/stats`，保持 `/metrics` 返回 `404`。即使放行 `/stats`，无合法 `Bearer` Token 的公网请求仍由中继返回 `401 Unauthorized`。
+
+### 3.5 内置只读看板（`GET /dashboard`）
+
+1. **零数据静态壳 + 零外部依赖**：
+   - `openpals-relay` 导出 `renderRelayDashboardHtml(): string` 并在 `GET /dashboard`（兼容 `/dashboard/`）返回自包含单页 HTML/CSS/JS，不加载任何第三方 CDN 脚本或字体，不向磁盘写文件，不增加任何 npm 运行时依赖。
+   - HTML 源码中**绝不内嵌**任何统计数值、IP、房间号或 Token。
+2. **安全响应头**：
+   - `Cache-Control: no-store`
+   - `X-Content-Type-Options: nosniff`
+   - `X-Frame-Options: DENY`
+   - `Referrer-Policy: no-referrer`
+   - `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://api.npmjs.org; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`
+3. **鉴权交互与防泄露**：
+   - 严禁通过 URL query string 传递 Token（避免泄露到浏览器历史与反代日志）。
+   - 页面加载时优先使用 `localStorage` 中已保存的 Token 请求 `/stats`；若未保存则先尝试无头请求 `/stats`（适配本机回环 `http://127.0.0.1:8788/dashboard` 免密直开），遇 `401`/`403` 时展示 Token 解锁表单，输入后通过 `Authorization: Bearer <token>` 请求验证，支持一键「退出 / 清除 Token」。
+4. **看板内容**：
+   - **实时 & 今日核心指标卡**：在线房间 / 保留房间、在线成员 / 总 WS 连接、今日独立 IP（近似 DAU，拆房主/成员）、今日活跃房间与峰值并发、昨日独立 IP 对比、自启动累计密文流量与帧数；支持手动刷新及 `10s / 30s / 60s` 自动轮询。
+   - **云中继近 30 天日活趋势**：自绘响应式 SVG 柱状/折线图（展示每日独立 IP 与活跃房间数）及完整逐日明细表，注明隐私模型与内存统计口径（仅覆盖走默认云中继的跨网房间；重启后内存历史重置）。
+   - **累计连接与安全观测**：`wsUpgrades`、`hostBinds`、`clientJoins`、`authFailures`、`rateLimited` 及当日 `capped` 状态。
+   - **npm 下载量 & 爬虫基线对照（浏览器直连 `api.npmjs.org`）**：直接从浏览器并发拉取 `openpals`、`openpals-host`、`openpals-relay` 近 30 天下载量及 `openpals` 近 7 天分版本明细（`api.npmjs.org` 返回 `Access-Control-Allow-Origin: *`，中继服务端零外网出站请求）。以非依赖包 `openpals-relay` 作为镜像同步/扫描器噪音对照组，展示双序列 SVG 对比图与分版本分布，失败时降级提示不影响中继看板主数据。
 
 ### 3.4 Prometheus 指标清单（`GET /metrics`）
 
@@ -184,11 +207,12 @@ export interface RelayTelemetrySnapshot {
    - 未认证流量隔离：错误 token、认证超时、IP 限流计入 `authFailures` / `rateLimited`，不污染 `uniqueIps` / `uniqueRooms`。
    - 跨 UTC 零点轮换：通过注入 `now` 模拟 Day 1 → Day 2 → Day 4（跳过空日），验证 `yesterday`、`recentDays`（最多 30 天）、新日桶独立盐重新计数、长连接跨零点峰值继承。
    - 容量上限防 OOM：将 `maxTrackedHashesPerDay` 设为较小值（如 `2`），验证超限后 `capped: true` 且集合不再增长。
-   - 访问控制安全边界：
+   - 访问控制安全边界与内置看板：
      - 直连本机回环可访问 `/stats` 与 `/metrics`；
      - 带 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 的反代请求无 token 时被拒绝（未配 token 返 `403`，配 token 返 `401`）；
      - 错误 Bearer Token 返 `401`，正确 Bearer Token 即使经反代也放行 `200`；
-     - `/healthz` 保持公开 `200` 且仅返回原三字段。
+     - `/healthz` 保持公开 `200` 且仅返回原三字段；
+     - `/dashboard`（含 `/dashboard/`）返回 `200 text/html`、携带 `Cache-Control: no-store` 与严格 CSP 头，且响应体不包含任何运行时统计数据、房间号、IP 或 Token。
    - CLI 参数与环境变量解析：`parseRelayCliArgs` 对 `--stats-token` 与 `RELAY_STATS_TOKEN` 的解析。
 2. **全仓回归验证**：
    - `pnpm run build`

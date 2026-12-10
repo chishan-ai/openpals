@@ -48,7 +48,7 @@ On the Hong Kong server (e.g., `/opt/openpals-relay`):
 - The relay never sees `#psk`, plaintext messages, or room state and writes nothing to disk (`read_only: true`).
 - To migrate to a dedicated server later, deploy the same container on the new host and update the `relay.openpals.dev` DNS `A` record—no client update required.
 
-## 5. Privacy-Safe Usage Telemetry (`/stats` & `/metrics`)
+## 5. Privacy-Safe Usage Telemetry & Web Dashboard (`/stats`, `/metrics`, `/dashboard`)
 
 `openpals-relay` tracks aggregate in-memory usage metrics (approximate DAU via daily-salted ephemeral HMAC of authenticated client IPs, active rooms, peak concurrency, and relayed ciphertext volume) without writing anything to disk or retaining plaintext IPs/room IDs. Full design: [`docs/design/relay-telemetry.md`](../../../docs/design/relay-telemetry.md).
 
@@ -60,9 +60,13 @@ On the Hong Kong server (e.g., `/opt/openpals-relay`):
   ```bash
   curl -s http://127.0.0.1:8788/metrics
   ```
+- **Built-in Web Dashboard (`/dashboard`)**:
+  - Serves a self-contained, zero-dependency HTML shell with strict CSP (`Cache-Control: no-store`) and **zero embedded telemetry data**.
+  - On loopback (`http://127.0.0.1:8788/dashboard`), it loads `/stats` automatically; over public HTTPS (`https://relay.openpals.dev/dashboard`), it prompts for `RELAY_STATS_TOKEN` (sent as `Authorization: Bearer <token>` to `/stats`, stored locally in `localStorage` on your device).
+  - Also renders a browser-side npm 30-day download chart comparing `openpals` against `openpals-relay` (bot/mirror baseline) directly via `api.npmjs.org` with zero server-side egress.
 - **Public access protection**:
-  - `Caddyfile.snippet` returns `404` for `/stats` and `/metrics` on `https://relay.openpals.dev`.
-  - Even without Caddy blocking, `openpals-relay` itself rejects proxied requests (`X-Forwarded-For` / `X-Real-IP` / `Forwarded`) unless `RELAY_STATS_TOKEN` is configured and matched via `Authorization: Bearer <token>`.
+  - By default in `Caddyfile.snippet`, `/metrics` is blocked with `404` on `https://relay.openpals.dev`; if you do **not** configure `RELAY_STATS_TOKEN`, block `/stats` and `/dashboard` in Caddy as well.
+  - Even when `/stats` is routed through Caddy, `openpals-relay` rejects all proxied requests (`X-Forwarded-For` / `X-Real-IP` / `Forwarded`) unless `RELAY_STATS_TOKEN` is configured and matched via constant-time `Authorization: Bearer <token>`.
 - **Optional daily archive on the host** (keeps the relay container stateless & `read_only: true`):
   ```bash
   # Example root/ops crontab (runs at 00:05 UTC daily and archives yesterday's frozen summary):

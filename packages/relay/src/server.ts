@@ -3,6 +3,10 @@ import { createServer, type IncomingMessage, type Server as HttpServer } from 'n
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
+  DASHBOARD_CONTENT_SECURITY_POLICY,
+  renderRelayDashboardHtml,
+} from './dashboard.js'
+import {
   DEFAULT_MAX_TRACKED_HASHES_PER_DAY,
   RelayTelemetry,
   type RelayCurrentStats,
@@ -333,6 +337,20 @@ export class BlindRelayServer {
           'Content-Type': 'application/json; charset=utf-8',
           'Content-Length': Buffer.byteLength(body),
           'Cache-Control': 'no-store',
+        })
+        res.end(body)
+        return
+      }
+      if (req.method === 'GET' && (path === '/dashboard' || path === '/dashboard/')) {
+        const body = renderRelayDashboardHtml()
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': Buffer.byteLength(body),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'no-referrer',
+          'Content-Security-Policy': DASHBOARD_CONTENT_SECURITY_POLICY,
         })
         res.end(body)
         return

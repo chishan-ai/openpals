@@ -392,6 +392,57 @@ describe('BlindRelayServer telemetry endpoints & access control', () => {
     })).statusCode).toBe(200)
   })
 
+  it('serves GET /dashboard static HTML shell with strict security headers and zero embedded telemetry or secrets', async () => {
+    const secretToken = 'dashboard-secret-token-xyz-999'
+    const relay = await startBlindRelayServer({
+      host: '127.0.0.1',
+      port: 0,
+      trustProxy: true,
+      statsToken: secretToken,
+    })
+    activeRelays.push(relay)
+    const addr = relay.address!
+
+    // Populate live room & peer activity before requesting /dashboard
+    const hostWs = await openWs(relay.url, { 'X-Forwarded-For': '203.0.113.77' })
+    const hostBound = nextJsonFrame(hostWs)
+    hostWs.send(JSON.stringify({
+      type: 'host_bind',
+      roomId: 'room_dash_secret_01',
+      hostToken: 'host-token-dash-secret-01',
+      joinTokenHash: sha256Hex('join-token-dash-secret-01'),
+      doorTokenHash: sha256Hex('door-token-dash-secret-01'),
+    }))
+    expect((await hostBound)['type']).toBe('host_bound')
+
+    try {
+      for (const path of ['/dashboard', '/dashboard/']) {
+        const resp = await httpGet(addr, path, { 'X-Forwarded-For': '198.51.100.88' })
+        expect(resp.statusCode).toBe(200)
+        expect(resp.headers['content-type']).toBe('text/html; charset=utf-8')
+        expect(resp.headers['cache-control']).toBe('no-store')
+        expect(resp.headers['x-content-type-options']).toBe('nosniff')
+        expect(resp.headers['x-frame-options']).toBe('DENY')
+        expect(resp.headers['referrer-policy']).toBe('no-referrer')
+        expect(String(resp.headers['content-security-policy'])).toContain("default-src 'none'")
+        expect(String(resp.headers['content-security-policy'])).toContain("connect-src 'self' https://api.npmjs.org")
+
+        // HTML shell must contain the dashboard UI & npm comparison logic, NEVER live secrets/IPs/roomIds
+        expect(resp.body).toContain('OpenPals Relay')
+        expect(resp.body).toContain('api.npmjs.org/downloads/range/last-month/openpals-relay')
+        expect(resp.body).not.toContain(secretToken)
+        expect(resp.body).not.toContain('room_dash_secret_01')
+        expect(resp.body).not.toContain('203.0.113.77')
+        expect(resp.body).not.toContain('location.search')
+      }
+
+      // Underlying /stats remains Bearer-gated when proxied
+      expect((await httpGet(addr, '/stats', { 'X-Forwarded-For': '198.51.100.88' })).statusCode).toBe(401)
+    } finally {
+      hostWs.close()
+    }
+  })
+
   it('parses --stats-token and RELAY_STATS_TOKEN in parseRelayCliArgs', () => {
     const prev = process.env['RELAY_STATS_TOKEN']
     try {
