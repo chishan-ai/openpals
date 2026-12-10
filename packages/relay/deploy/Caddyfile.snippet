@@ -12,6 +12,12 @@ relay.openpals.dev {
     -Server
   }
 
+  # Keep telemetry endpoints private by default (accessible locally on 127.0.0.1:8788
+  # or from the internal Docker network). Remove this matcher only if you configure
+  # RELAY_STATS_TOKEN and want to scrape /stats or /metrics over HTTPS with Bearer auth.
+  @internal_stats path /stats /metrics
+  respond @internal_stats 404
+
   reverse_proxy openpals-relay:8788 {
     flush_interval -1
   }

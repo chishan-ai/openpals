@@ -23,6 +23,7 @@ services:
       RELAY_MAX_ROOMS: "${RELAY_MAX_ROOMS:-512}"
       RELAY_MAX_PEERS: "${RELAY_MAX_PEERS:-64}"
       RELAY_TRUST_PROXY: "true"
+      RELAY_STATS_TOKEN: "${RELAY_STATS_TOKEN:-}"
     ports:
       # Loopback-only for local health checks; external traffic enters via Caddy TLS on 443.
       - "127.0.0.1:${RELAY_PORT:-8788}:${RELAY_PORT:-8788}"

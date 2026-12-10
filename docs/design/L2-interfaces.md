@@ -1,7 +1,9 @@
-# `OpenPals` L2 设计（v3.14）：模块接口、房间工具、控制台界面与 P0 验证
+# `OpenPals` L2 设计（v3.15）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
-> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；响应式三栏布局、DSH 宿主左侧栏自动收起与右侧单槽位互斥抽屉详见 [响应式三栏布局设计（`responsive-three-column-layout.md` v1.0）](responsive-three-column-layout.md)；欢迎页单人演练房与团队邀请文案分享详见 [新手单人演练房与团队邀请文案分享设计（`onboarding-and-invite-sharing.md` v1.0）](onboarding-and-invite-sharing.md)。
+> **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；响应式三栏布局、DSH 宿主左侧栏自动收起与右侧单槽位互斥抽屉详见 [响应式三栏布局设计（`responsive-three-column-layout.md` v1.0）](responsive-three-column-layout.md)；欢迎页单人演练房与团队邀请文案分享详见 [新手单人演练房与团队邀请文案分享设计（`onboarding-and-invite-sharing.md` v1.0）](onboarding-and-invite-sharing.md)；盲中继隐私友好聚合统计与 `/stats`、`/metrics` 接口契约详见 [`openpals-relay` 隐私友好聚合统计设计（`relay-telemetry.md` v1.0）](relay-telemetry.md)。
+>
+> **v3.15 说明**：承接 [`openpals-relay` 隐私友好聚合统计设计 v1.0](relay-telemetry.md) 与 [L1 v6.11](L1-domain-and-protocol.md)：`openpals-relay` 新增内网直连/Bearer Token 受控端点 `GET /stats`（JSON）与 `GET /metrics`（Prometheus 0.0.4），导出 `RelayTelemetrySnapshot` / `RelayDailySummary` / `RelayTotals`，新增可选配置 `statsToken`（`RELAY_STATS_TOKEN` / `--stats-token`）与 `maxTrackedHashesPerDay`，保持 `/healthz` 公开契约与无状态零落盘特性不变。
 >
 > **v3.14 说明**：承接 [新手单人演练房与团队邀请文案分享设计 v1.0](onboarding-and-invite-sharing.md)：（1）新增纯工具 `invite-share-utils.ts`（`formatTeamInviteMessage` / `extractInviteUri`），`InviteDialog` 增加一键复制带安装指引的中英双语邀请文案，`JoinRoomDialog` 支持粘贴整段聊天消息自动提取 `dshm://` 链接（严禁在提示中回显 `#psk`）；（2）`ClientRoomModel` 新增 `launchSoloSandboxRoom(locale)`，`EmptyState` 增加一键本地双 Agent 纯讨论演练房入口并预填协作示例词（零 Token 预消耗，无协议/后端变更）。
 >
@@ -42,7 +44,7 @@
 | `openpals-protocol` | `packages/protocol` | Host、浏览器、中继 | 主入口（浏览器安全）：标识类型、帧类型、领域事件、Zod 校验、邀请串编解码。`/node` 子路径：握手、HKDF、AES-GCM、配对码（依赖 `node:crypto`，浏览器禁止导入） | 只依赖 `zod` |
 | `openpals-host` | `packages/host` | DSH Host 进程 | RoomManager、RoomHub、hub-worker、RoomNode、AgentBridge、浏览器通道、`/room` 命令 | `protocol`、`ws`；DSH 包均为 `peerDependencies`；hub-worker 入口单独打成单文件 |
 | `openpals-client-ui` | `packages/client-ui` | 浏览器 | 控制台界面，`dsh.client` 声明；Host 面只有空 `apply` | 构建期只内联 `protocol` 主入口（不含 `/node`）；React 等由 DSH 基座提供 |
-| `openpals-relay` | `packages/relay` | 独立服务 | 无状态 E2EE 盲中继（支持 `npx openpals-relay`） | `ws` |
+| `openpals-relay` | `packages/relay` | 独立服务 | 无状态 E2EE 盲中继（支持 `npx openpals-relay`），提供 `/healthz` 与受控 `/stats`、`/metrics` 隐私友好聚合统计（见 [relay-telemetry.md](relay-telemetry.md)） | `ws` |
 | `dsh-multiplayer` | `packages/bundle` | 安装入口 + 终端启动器 | `cordis.patch.yml`、`engines.dsh`、`bin/cli.js`（`npx dsh-multiplayer host / join`） | `host`、`client-ui` |
 
 > [!NOTE]
