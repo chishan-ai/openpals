@@ -1,22 +1,81 @@
 {
-  "name": "openpals-workspace",
+  "name": "openpals",
   "version": "0.2.9",
-  "private": true,
+  "description": "OpenPals — Local-first E2EE multiplayer multi-agent collaboration rooms for DeepSeek Harness",
+  "homepage": "https://github.com/chishan-ai/openpals#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chishan-ai/openpals.git"
+  },
+  "bugs": {
+    "url": "https://github.com/chishan-ai/openpals/issues"
+  },
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "deepseek-harness-plugin",
+    "dsh",
+    "dsh-plugin",
+    "dsh-bundle",
+    "cordis",
+    "cordis-plugin",
+    "openpals",
+    "multiplayer",
+    "multi-agent",
+    "agent-teams",
+    "collaboration",
+    "local-first",
+    "e2ee",
+    "ai-coding"
+  ],
   "license": "MIT",
   "type": "module",
+  "main": "./bin/index.js",
+  "types": "./bin/index.d.ts",
+  "bin": {
+    "openpals": "./bin/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./bin/index.d.ts",
+      "default": "./bin/index.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
   "engines": {
-    "node": "^24.22.3 || >=26.13.1"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.2.2-0 <0.3.0-0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "bin",
+    "cordis.patch.yml",
+    "screenshots.json",
+    "README.md",
+    "README.zh.md"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "setup:tools": "bash ./scripts/setup-dev-tools.sh",
     "build": "pnpm -r run build",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm -r run typecheck && node --check bin/cli.js bin/cli-helpers.js bin/index.js",
     "test": "vitest run",
     "test:smoke": "vitest run tests/smoke-core-flows.spec.ts",
     "test:e2e:web": "node ./scripts/verify-p1-multiplayer-e2e.mjs",
     "test:e2e:electron": "node ./scripts/verify-p1-electron.mjs",
     "verify:release": "pnpm run build && pnpm run typecheck && pnpm test",
     "release:npm": "pnpm run verify:release && all_proxy=\"\" ALL_PROXY=\"\" pnpm -r publish --access public --no-git-checks --registry https://registry.npmjs.org/"
+  },
+  "dependencies": {
+    "openpals-client-ui": "0.2.9",
+    "openpals-host": "0.2.9"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",

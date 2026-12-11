@@ -1,7 +1,9 @@
-# `OpenPals` L2 设计（v3.16）：模块接口、房间工具、控制台界面与 P0 验证
+# `OpenPals` L2 设计（v3.17）：模块接口、房间工具、控制台界面与 P0 验证
 
 > [!NOTE]
 > **关联专项设计**：后台房间 Session 去挂载（移除 `workspace.attachSession` / `deferWorkspaceAttach`）、`AgentBridge` 执行路由与 `tools/pre-execute` 内嵌审批桥接、`WorktreeManager`、房间级本机代码库挂载 UI、`BindAgentDialog` 三态精简改版及控制台内嵌「本机执行抽屉（Execution Drawer）」接口规范详见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；主频道话题摘要条与智能 `ThreadPane` 详见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)；响应式三栏布局、DSH 宿主左侧栏自动收起与右侧单槽位互斥抽屉详见 [响应式三栏布局设计（`responsive-three-column-layout.md` v1.0）](responsive-three-column-layout.md)；欢迎页单人演练房与团队邀请文案分享详见 [新手单人演练房与团队邀请文案分享设计（`onboarding-and-invite-sharing.md` v1.0）](onboarding-and-invite-sharing.md)；盲中继隐私友好聚合统计与 `/stats`、`/metrics`、`/dashboard` 接口契约详见 [`openpals-relay` 隐私友好聚合统计与内置看板设计（`relay-telemetry.md` v1.1）](relay-telemetry.md)。
+>
+> **v3.17 说明**：承接 [L0 v2.9](L0-architecture.md)：将原 `packages/bundle` 提升至仓库根目录作为 `openpals` 主安装入口（根目录 `package.json` 非 `private`，直接声明 `dsh.bundle.patch: "./cordis.patch.yml"`、零构建直出 `bin/` 与精确版本的 `openpals-host` / `openpals-client-ui` 依赖，并配合 `pnpm-workspace.yaml` 的 `linkWorkspacePackages: true` 保持本地工作区直连），使 `dsh plugin --profile web add github:chishan-ai/openpals`、`dsh plugin --profile web add openpals` 与本地 `dsh plugin --profile mp-dev add "$PWD"` 均统一无阻运行。
 >
 > **v3.16 说明**：承接 [`openpals-relay` 隐私友好聚合统计与内置看板设计 v1.1](relay-telemetry.md)：`openpals-relay` 导出 `renderRelayDashboardHtml()` 并新增 `GET /dashboard` 自包含只读看板空壳（零依赖、严格 CSP、不内嵌统计数据，前端通过 `Authorization: Bearer <RELAY_STATS_TOKEN>` 拉取 `/stats` 并直连 `api.npmjs.org` 绘制 npm 下载量与 `openpals-relay` 爬虫基线对照图）。
 >
@@ -47,12 +49,12 @@
 | `openpals-host` | `packages/host` | DSH Host 进程 | RoomManager、RoomHub、hub-worker、RoomNode、AgentBridge、浏览器通道、`/room` 命令 | `protocol`、`ws`；DSH 包均为 `peerDependencies`；hub-worker 入口单独打成单文件 |
 | `openpals-client-ui` | `packages/client-ui` | 浏览器 | 控制台界面，`dsh.client` 声明；Host 面只有空 `apply` | 构建期只内联 `protocol` 主入口（不含 `/node`）；React 等由 DSH 基座提供 |
 | `openpals-relay` | `packages/relay` | 独立服务 | 无状态 E2EE 盲中继（支持 `npx openpals-relay`），提供 `/healthz`、受控 `/stats` / `/metrics` 聚合统计与内置只读看板 `/dashboard`（见 [relay-telemetry.md](relay-telemetry.md)） | `ws` |
-| `dsh-multiplayer` | `packages/bundle` | 安装入口 + 终端启动器 | `cordis.patch.yml`、`engines.dsh`、`bin/cli.js`（`npx dsh-multiplayer host / join`） | `host`、`client-ui` |
+| `openpals` | `.`（仓库根目录） | 安装入口 + 终端启动器 | `cordis.patch.yml`、`screenshots.json`、`engines.dsh`、零构建 ESM `bin/cli.js`（`npx openpals host / join`），支持 npm 与 `github:chishan-ai/openpals` 双通道安装 | `openpals-host`、`openpals-client-ui`（精确同版本声明 + `linkWorkspacePackages: true` 本地直连） |
 
 > [!NOTE]
-> 核实 `packages/boot/plugin-manager/src/operations.ts:81-118` 与 `app-boot/src/profile.ts:50-65`：`dsh plugin add` 只检查 `dsh.bundle.patch`，允许外部入口包同时声明 `bin`。因此把安装入口与薄启动器合在同一个 `dsh-multiplayer` 包内，用户无论执行 `dsh plugin --profile web add dsh-multiplayer` 还是 `npx dsh-multiplayer host` 都使用同一个包名。启动器首次运行时若检测到当前 profile 未安装本包，自动执行 `dsh plugin --profile web add dsh-multiplayer`。
+> 核实 `packages/boot/plugin-manager/src/operations.ts:81-118` 与 `app-boot/src/profile.ts:50-65`：`dsh plugin add` 只检查 `dsh.bundle.patch`，允许外部入口包同时声明 `bin`。将 `openpals` 放在仓库根目录且不依赖 `prepare` 构建脚本后，用户无论执行 `dsh plugin --profile web add openpals`、`dsh plugin --profile web add github:chishan-ai/openpals` 还是 `npx openpals host`，均安装同一包名且无需触发 pnpm `allowBuilds` 拦截。
 
-### 1.2 插件行（`packages/bundle/cordis.patch.yml`）
+### 1.2 插件行（`cordis.patch.yml`）
 
 ```yaml
 - insert:
@@ -709,7 +711,7 @@ RoomWorkspacePage（main[key='multiplayer']）
 - 基于 `web` 默认模板初始化测试 profile 并挂载本地绝对路径（`dsh plugin add` 拒绝相对路径）：
   ```sh
   dsh --profile mp-dev --from-default-profile web --dump-config >/dev/null
-  dsh plugin --profile mp-dev add "$PWD/packages/bundle"
+  dsh plugin --profile mp-dev add "$PWD"
   ```
 - DSH 版本与 `.dsh-commit` 一致（`0.2.3-alpha.2`，Node 要求 `^24.22.3 || >=26.13.1`）：启动使用 `dsh --profile mp-dev --no-open`（自定义 profile 启动时不带末尾 `web` 位置参数）。
 - `dsh --profile mp-dev --dump-config` 能看到 `multiplayer-host` 与 `multiplayer-ui` 两行。

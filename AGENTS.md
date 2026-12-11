@@ -7,7 +7,7 @@ OpenPals (`openpals`) 是面向 DeepSeek Harness (`dsh`) 的多人多 Agent 协�
 所有**重大改动**在编写实现代码之前，必须提前将设计方案落到文档中（默认位于 `docs/design/`），经确认后再开始实现。
 
 ### 适用范围（重大改动）
-- 新增核心功能模块，或涉及跨包（`protocol` / `host` / `client-ui` / `relay` / `bundle`）的协同改动
+- 新增核心功能模块，或涉及跨包（根目录 `openpals` / `protocol` / `host` / `client-ui` / `relay`）的协同改动
 - 协议格式、加密与认证流程、存储结构或对外接口的变更
 - 架构调整、核心状态机或并发/同步机制的改动
 - 重大 UI 流程重构或交互范式变更
@@ -39,7 +39,7 @@ OpenPals (`openpals`) 是面向 DeepSeek Harness (`dsh`) 的多人多 Agent 协�
 | `packages/host` | `openpals-host` | RoomManager、RoomHub、hub-worker、AgentBridge、BrowserChannel、CloudflaredQuickTunnelManager |
 | `packages/client-ui` | `openpals-client-ui` | Web / Electron 渲染进程 React 工作区 UI；**严禁引入 Node-only 依赖** |
 | `packages/relay` | `openpals-relay` | **无状态、零落盘**的 E2EE 盲密文中继服务 |
-| `packages/bundle` | `openpals` | `cordis.patch.yml` 打包入口与 `openpals` CLI 启动器 |
+| `.`（仓库根目录） | `openpals` | DSH Bundle 安装入口（`cordis.patch.yml`、`screenshots.json`）与零构建 ESM `openpals` CLI 启动器（`bin/`）；支持 npm 与 `github:chishan-ai/openpals` 直接安装，不依赖 `prepare` 构建脚本 |
 
 ## 构建、检查与测试
 
@@ -51,7 +51,7 @@ OpenPals (`openpals`) 是面向 DeepSeek Harness (`dsh`) 的多人多 Agent 协�
   pnpm test
   ```
 - **端到端验证脚本**（位于 `scripts/`）：`verify-p1-multiplayer-e2e.mjs`、`verify-p1-electron.mjs`、`verify-m6-ui-playwright.mjs`。
-- **发版**：5 个子包版本号保持一致，发布使用 `pnpm run release:npm`。
+- **发版**：根目录 `openpals` 与 `packages/*` 下 4 个子包共 5 个包版本号保持一致，且根 `package.json` 的 `dependencies`（`openpals-host`、`openpals-client-ui`）须同步为精确同版本号（不可使用 `workspace:*`，确保 `github:chishan-ai/openpals` 可直接安装；本地依赖 `pnpm-workspace.yaml` 中的 `linkWorkspacePackages: true` 自动链接），发布使用 `pnpm run release:npm`。
 
 ## 代码与 TypeScript 约定
 

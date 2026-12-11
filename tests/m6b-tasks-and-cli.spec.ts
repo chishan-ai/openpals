@@ -28,7 +28,7 @@ import {
   parseBundleCliArgs,
   readSecretInviteLine,
   stripInviteFragmentForLog,
-} from '../packages/bundle/lib/index.js'
+} from '../bin/index.js'
 import OpenPalsHostService from '../packages/host/lib/index.js'
 import { ClientRoomModel, suggestAgentHandle } from '../packages/client-ui/src/client/model.js'
 

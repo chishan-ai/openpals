@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/icon-180.png" alt="OpenPals icon" width="84" height="84" />
+  <img src="https://raw.githubusercontent.com/chishan-ai/openpals/main/docs/assets/icon-180.png" alt="OpenPals icon" width="84" height="84" />
 </p>
 
 <h1 align="center">OpenPals</h1>
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/openpals-readme-demo.gif" alt="OpenPals live multiplayer E2EE AI coding room demo" width="820" />
+  <img src="https://raw.githubusercontent.com/chishan-ai/openpals/main/docs/assets/openpals-readme-demo.gif" alt="OpenPals live multiplayer E2EE AI coding room demo" width="820" />
 </p>
 
 > 🎬 **Watch the full 36s HD launch trailer (1080p with sound)**: [Watch on YouTube](https://www.youtube.com/watch?v=9H4-7PH2FQw) · [Bilibili (中文版)](https://www.bilibili.com/video/BV1YnCBzsE6F/)
@@ -68,6 +68,8 @@ Most AI coding tools assume **1 human + 1 local session** — or force your whol
 ### Option B: DSH Web CLI
 ```sh
 dsh plugin --profile web add openpals
+# Or install directly from GitHub:
+# dsh plugin --profile web add github:chishan-ai/openpals
 dsh web
 ```
 
@@ -101,14 +103,15 @@ For production Docker + Caddy TLS deployment (including resource limits and real
 ## Repository Layout
 
 ```text
-OpenPals/
+OpenPals/                 openpals root DSH bundle (package.json + cordis.patch.yml + screenshots.json + bin/ CLI)
+├── bin/                  Zero-build ESM entry & openpals CLI launcher
+├── cordis.patch.yml      DSH bundle patch mounting openpals-host & openpals-client-ui
 ├── docs/                 Design documents, research, storefront assets, and review history
 ├── packages/
 │   ├── protocol/         openpals-protocol (shared types, Zod frames, /node E2EE crypto)
 │   ├── host/             openpals-host (RoomManager, RoomHub, hub-worker, AgentBridge, BrowserChannel, CloudflaredQuickTunnelManager)
 │   ├── client-ui/        openpals-client-ui (React OpenPals workspace UI + zh/en i18n)
-│   ├── relay/            openpals-relay (stateless zero-disk E2EE blind relay)
-│   └── bundle/           openpals (cordis.patch.yml + screenshots.json + CLI launcher)
+│   └── relay/            openpals-relay (stateless zero-disk E2EE blind relay)
 ├── tests/                Automated contract, unit, and multi-instance integration tests (Vitest)
 ├── scripts/              Setup and live Web / Multi-instance E2E / Electron 44 verification scripts
 └── .dsh-commit           DeepSeek Harness commit the design is checked against

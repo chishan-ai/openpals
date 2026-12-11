@@ -17,7 +17,7 @@ import {
 import { en, formatUiError, zh } from '../packages/client-ui/src/client/i18n.js'
 import { WebSocket, WebSocketServer } from 'ws'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildChildLaunchSpec, parseBundleCliArgs } from '../packages/bundle/src/cli-helpers.js'
+import { buildChildLaunchSpec, parseBundleCliArgs } from '../bin/cli-helpers.js'
 
 async function waitFor<T>(
   fn: () => T | undefined | false,

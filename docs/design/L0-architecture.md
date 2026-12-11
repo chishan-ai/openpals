@@ -1,7 +1,9 @@
-# `dsh-multiplayer` 顶层架构设计（L0 v2.8）
+# `dsh-multiplayer` 顶层架构设计（L0 v2.9）
 
 > [!NOTE]
 > **关联专项设计**：工作空间、房间级本机代码库挂载（`LocalRepoMount`）、任务级 Git Worktree 沙箱、Agent 持久化身份与协作台内嵌审批的架构见 [工作空间与生命周期设计（`workspace-and-lifecycle.md` v1.1）](workspace-and-lifecycle.md)；自动进话题与单 Agent 隐式唤醒见 [对话流与话题协作设计（`conversation-and-threading.md`）](conversation-and-threading.md)。
+>
+> **v2.9 说明**：仓库根目录本身即作为公开发布的 `openpals` DSH Bundle 安装包（`package.json` 声明 `dsh.bundle.patch`、零构建直出 `bin/` 与根目录 `cordis.patch.yml`，移除旧 `packages/bundle` 子目录），使 `dsh plugin --profile web add github:chishan-ai/openpals` 与 `dsh plugin --profile web add openpals` 使用同一包名与入口直接安装运行，同步见 [L2 v3.17](L2-interfaces.md)。
 >
 > **v2.8 说明**：同步第六节「Agent 模型与安全规则」至四层正交模型——后台房间 Session 不再挂入 DSH 个人工作区列表，本地项目目录上移为房间级 `LocalRepoMount`（Git 仓库默认 Lobby 只读 + Task 自动 Worktree 隔离，允许无目录纯讨论型 Agent），高危操作在 OpenPals 协作台内完成本机审批。领域与协议细节见 [L1 v6.10](L1-domain-and-protocol.md)，模块接口与控制台界面见 [L2 v3.12](L2-interfaces.md)。
 >
@@ -165,9 +167,12 @@ sequenceDiagram
 采用**干净独立的 Git 仓库**（不寄生在 `deepseek-harness` 源码树内，方便 GitHub 传播与外部贡献），前端包通过精简版 `tsdown.config.ts` 按 DSH 浏览器加载器规范产出 `window.__ModuleLoader__.load({ id, factory })` 闭包产物并外部化 `PLATFORM_MODULES`；本地保留 `deepseek-harness/`（列入 `.gitignore`）仅作源码对照与联调宿主：
 
 ```text
-dsh-multiplayer/
-├── pnpm-workspace.yaml
-├── package.json
+OpenPals/                             # 仓库根目录即公开发布的 openpals DSH Bundle 包（dsh.bundle + cordis.patch.yml + bin/cli.js）
+├── pnpm-workspace.yaml               # packages/* + linkWorkspacePackages: true
+├── package.json                      # name: "openpals"，声明 dsh.bundle.patch、engines.dsh 与 bin/openpals
+├── cordis.patch.yml                  # 挂载 openpals-host 与 openpals-client-ui
+├── screenshots.json                  # 插件市场截图清单
+├── bin/                              # 零构建 ESM 入口与 CLI 薄启动器（cli.js / index.js / cli-helpers.js）
 ├── tsconfig.base.json
 ├── .gitignore                        # 忽略 deepseek-harness/ 及构建产物
 ├── deepseek-harness/                 # [仅本地存在，不入库] 官方源码参照与联调宿主
@@ -182,8 +187,7 @@ dsh-multiplayer/
     │   ├── bridge/                   # AgentBridge：按 (roomId, actorId) 隔离多 Agent 绑定、唤醒、降权与闭包工具
     │   └── entry/                    # 环境变量入口、/room 命令、/multiplayer/* 多房间多路复用路由
     ├── client-ui/                    # openpals-client-ui（独立 tsdown 产出 client.js）：工作台 + 右侧伴随栏
-    ├── relay/                        # openpals-relay：无状态 E2EE 密文盲中继服务
-    └── bundle/                       # dsh-multiplayer 主安装入口 + CLI 薄启动器（dsh.bundle + bin/cli.js）
+    └── relay/                        # openpals-relay：无状态 E2EE 密文盲中继服务
 ```
 
 ---
