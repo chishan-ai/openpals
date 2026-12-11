@@ -47,7 +47,7 @@ async function main() {
   let hostProc
   try {
     await runDshSync(['--profile', 'mp-p1-desktop', '--from-default-profile', 'web', '--dump-config'])
-    await runDshSync(['plugin', '--profile', 'mp-p1-desktop', 'add', join(rootDir, 'packages/bundle')])
+    await runDshSync(['plugin', '--profile', 'mp-p1-desktop', 'add', rootDir])
 
     hostProc = spawn(dshBin, ['--profile', 'mp-p1-desktop', '--no-open', '--port', '0', '--host', '127.0.0.1'], {
       cwd: rootDir,

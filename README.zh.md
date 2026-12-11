@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/icon-180.png" alt="OpenPals 图标" width="84" height="84" />
+  <img src="https://raw.githubusercontent.com/chishan-ai/openpals/main/docs/assets/icon-180.png" alt="OpenPals 图标" width="84" height="84" />
 </p>
 
 <h1 align="center">OpenPals</h1>
@@ -22,7 +22,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/openpals-readme-demo.gif" alt="OpenPals 多人端到端加密 AI 编程协作房间演示" width="820" />
+  <img src="https://raw.githubusercontent.com/chishan-ai/openpals/main/docs/assets/openpals-readme-demo.gif" alt="OpenPals 多人端到端加密 AI 编程协作房间演示" width="820" />
 </p>
 
 > 🎬 **观看 36 秒 1080p 有声首发预告片**：[前往 B 站观看（中文版）](https://www.bilibili.com/video/BV1YnCBzsE6F/) · [Watch on YouTube (EN)](https://www.youtube.com/watch?v=9H4-7PH2FQw)
@@ -68,6 +68,8 @@
 ### 方式二：DSH Web 命令行安装
 ```sh
 dsh plugin --profile web add openpals
+# 或直接从 GitHub 仓库根目录安装：
+# dsh plugin --profile web add github:chishan-ai/openpals
 dsh web
 ```
 
@@ -101,14 +103,15 @@ npx openpals-relay --host 0.0.0.0 --port 8788 --trust-proxy
 ## 仓库结构
 
 ```text
-OpenPals/
+OpenPals/                 openpals 根目录 DSH Bundle（package.json + cordis.patch.yml + screenshots.json + bin/ 启动器）
+├── bin/                  零构建 ESM 入口与 openpals CLI 启动器
+├── cordis.patch.yml      DSH Bundle 补丁，挂载 openpals-host 与 openpals-client-ui
 ├── docs/                 架构设计文档、竞品调研、商店视觉资产与评审记录
 ├── packages/
 │   ├── protocol/         openpals-protocol（共享类型、Zod 帧协议与 /node E2EE 原语）
 │   ├── host/             openpals-host（RoomManager、RoomHub、hub-worker、AgentBridge、BrowserChannel）
 │   ├── client-ui/        openpals-client-ui（React 协作工作台 UI + 中英双语 i18n）
-│   ├── relay/            openpals-relay（无状态零落盘 E2EE 盲中继服务）
-│   └── bundle/           openpals（cordis.patch.yml + screenshots.json + CLI 启动器）
+│   └── relay/            openpals-relay（无状态零落盘 E2EE 盲中继服务）
 ├── tests/                自动化契约测试、单元测试与多实例联机集成测试（Vitest）
 ├── scripts/              开发环境初始化与 Web / 多实例 E2E / Electron 44 验收脚本
 └── .dsh-commit           设计基线对应的 DeepSeek Harness 提交版本

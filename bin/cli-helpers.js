@@ -1,22 +1,8 @@
-import type { Readable } from 'node:stream'
-
-export interface BundleCliCommand {
-  readonly mode: 'host' | 'join' | 'help'
-  readonly roomName?: string
-  readonly relayUrl?: string
-  readonly tunnel?: 'cloudflared'
-  readonly inviteUri?: string
-  readonly profile: string
-  readonly port?: string
-  readonly host?: string
-  readonly noOpen: boolean
-}
-
-export function stripInviteFragmentForLog(text: string): string {
+export function stripInviteFragmentForLog(text) {
   return text.replace(/(dshm:\/\/[^\s#]+)#[^\s]+/gi, '$1#[REDACTED]')
 }
 
-export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
+export function parseBundleCliArgs(argv) {
   if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
     return { mode: 'help', profile: 'mp', noOpen: false }
   }
@@ -26,17 +12,17 @@ export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
     throw new Error(`Unknown subcommand "${sub}". Expected "host" or "join".`)
   }
 
-  let roomName: string | undefined
-  let relayUrl: string | undefined
-  let tunnel: 'cloudflared' | undefined
-  let inviteUri: string | undefined
+  let roomName
+  let relayUrl
+  let tunnel
+  let inviteUri
   let profile = process.env['DSH_PROFILE'] ?? 'mp'
-  let port: string | undefined
-  let host: string | undefined
+  let port
+  let host
   let noOpen = false
 
   for (let i = 1; i < argv.length; i++) {
-    const arg = argv[i]!
+    const arg = argv[i]
     if (arg === '--name' || arg === '-n') {
       const next = argv[++i]
       if (!next) throw new Error('Missing value for --name')
@@ -87,16 +73,12 @@ export function parseBundleCliArgs(argv: readonly string[]): BundleCliCommand {
   }
 }
 
-export function isPluginMountedInConfigDump(configDump: string): boolean {
+export function isPluginMountedInConfigDump(configDump) {
   return configDump.includes('openpals-host') || configDump.includes('openpals')
 }
 
-export function buildChildLaunchSpec(
-  cmd: BundleCliCommand,
-  resolvedInviteUri?: string,
-  baseEnv: NodeJS.ProcessEnv = process.env,
-): { dshArgs: string[]; env: NodeJS.ProcessEnv; safeBanner: string } {
-  const env: NodeJS.ProcessEnv = { ...baseEnv }
+export function buildChildLaunchSpec(cmd, resolvedInviteUri, baseEnv = process.env) {
+  const env = { ...baseEnv }
   if (cmd.mode === 'host') {
     const targetName = cmd.roomName?.trim() || 'Team Room'
     env['DSH_ROOM_HOST'] = targetName
@@ -136,22 +118,19 @@ export function buildChildLaunchSpec(
 }
 
 /** Read a single line from `stream` (hiding terminal echo when `stream` is a TTY) so `#psk` stays out of shell history. */
-export async function readSecretInviteLine(
-  input: Readable & { isTTY?: boolean; setRawMode?: (mode: boolean) => void },
-  promptWriter?: (text: string) => void,
-): Promise<string> {
+export async function readSecretInviteLine(input, promptWriter) {
   promptWriter?.('Paste dshm:// invite URI (input hidden): ')
   const wasRaw = Boolean(input.isTTY && typeof input.setRawMode === 'function')
   if (wasRaw) {
-    input.setRawMode!(true)
+    input.setRawMode(true)
   }
   input.resume()
 
-  return await new Promise<string>((resolve, reject) => {
+  return await new Promise((resolve, reject) => {
     let acc = ''
     const cleanup = () => {
       if (wasRaw) {
-        input.setRawMode!(false)
+        input.setRawMode(false)
         promptWriter?.('\n')
       }
       input.pause()
@@ -160,7 +139,7 @@ export async function readSecretInviteLine(
       input.off('error', onErr)
     }
 
-    const onData = (chunk: Buffer | string) => {
+    const onData = (chunk) => {
       const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
       for (const ch of text) {
         if (ch === '\u0003') {
@@ -184,7 +163,7 @@ export async function readSecretInviteLine(
       cleanup()
       resolve(acc.trim())
     }
-    const onErr = (err: Error) => {
+    const onErr = (err) => {
       cleanup()
       reject(err)
     }

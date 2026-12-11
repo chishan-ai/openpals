@@ -7,7 +7,7 @@ import {
   parseBundleCliArgs,
   readSecretInviteLine,
   stripInviteFragmentForLog,
-} from '../lib/index.js'
+} from './index.js'
 
 const HELP_TEXT = `Usage:
   openpals host [--name <room>] [--tunnel] [--relay <url>] [--profile <name>] [--port <port>] [--no-open]

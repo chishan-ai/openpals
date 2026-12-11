@@ -296,7 +296,7 @@ function runDshSync(dshHome, args) {
 
 async function initParticipantHome(dshHome, mockLlmBaseUrl) {
   await runDshSync(dshHome, ['--profile', 'mp-p1', '--from-default-profile', 'web', '--dump-config'])
-  await runDshSync(dshHome, ['plugin', '--profile', 'mp-p1', 'add', join(rootDir, 'packages/bundle')])
+  await runDshSync(dshHome, ['plugin', '--profile', 'mp-p1', 'add', rootDir])
   const patchPath = join(dshHome, 'profiles', 'mp-p1', 'cordis.patch.yml')
   const llmPatch = [
     '- id: agent-default-model',

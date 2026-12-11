@@ -93,7 +93,7 @@ async function main() {
 
   try {
     await runDshSync(['--profile', 'mp-m6', '--from-default-profile', 'web', '--dump-config'])
-    await runDshSync(['plugin', '--profile', 'mp-m6', 'add', join(rootDir, 'packages/bundle')])
+    await runDshSync(['plugin', '--profile', 'mp-m6', 'add', rootDir])
 
     serverProc = spawn(dshBin, ['--profile', 'mp-m6', '--no-open', '--port', '0', '--host', '127.0.0.1'], {
       cwd: rootDir,

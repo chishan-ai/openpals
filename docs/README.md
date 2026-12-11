@@ -4,9 +4,9 @@
 
 | Document | Version | Content |
 | :--- | :--- | :--- |
-| [L0 architecture](design/L0-architecture.md) | v2.8 | Topology, five layers, entry points, connectivity and encryption, agent rules, package layout, MVP phases |
+| [L0 architecture](design/L0-architecture.md) | v2.9 | Topology, five layers, entry points, connectivity and encryption, agent rules, root-bundle package layout, MVP phases |
 | [L1 domain and protocol](design/L1-domain-and-protocol.md) | v6.11 | Identifiers, storage schema, handshake and relay protocol (incl. privacy-safe relay telemetry bounds), sync, domain events, task states, agent identity, mounts and wakeup |
-| [L2 interfaces](design/L2-interfaces.md) | v3.16 | Module signatures, `openpals-relay` telemetry & `/dashboard` endpoints, room tool schemas, console UI components (`BindAgentDialog` / `ExecutionDrawer` / responsive 3-column layout / solo sandbox & invite sharing), P0 plan |
+| [L2 interfaces](design/L2-interfaces.md) | v3.17 | Module signatures, root `openpals` bundle layout (`github:` & npm installable), `openpals-relay` telemetry & `/dashboard` endpoints, room tool schemas, console UI components (`BindAgentDialog` / `ExecutionDrawer` / responsive 3-column layout / solo sandbox & invite sharing), P0 plan |
 | [Development plan](design/development-plan.md) | v1.2 | P1/P2 scope cut, P0 stub retirement schedule, M0–M7 milestones, and test DoD |
 | [Workspace & lifecycle](design/workspace-and-lifecycle.md) | v1.1 | Four-layer decoupling (Room / LocalRepoMount / Agent Identity / Task Worktree), in-room approval, execution drawer, room repo mount UI & `BindAgentDialog` 3-state spec |
 | [Conversation & threading](design/conversation-and-threading.md) | v1.0 | Auto-threading for channel `@mention` replies, single-agent thread implicit wakeup, Hub dedup/coalescing, Thread Preview Strip, Smart ThreadPane, and Markdown rendering |
